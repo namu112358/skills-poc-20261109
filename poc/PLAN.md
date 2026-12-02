@@ -361,6 +361,7 @@ W7 では、各候補の記憶の仕組み（Compound Engineering の `docs/solu
 > | W13 途中で要件が変わる | 完了（2026-11-10。5 条件 × 2 回、全条件に汎用の開発標準） | [report.md](results/workflow/W13/report.md)・[report.html](results/workflow/W13/report.html) |
 > | W14 安全な DB 移行 | 完了（2026-11-10。5 条件 × 2 回、全条件に汎用の開発標準） | [report.md](results/workflow/W14/report.md)・[report.html](results/workflow/W14/report.html) |
 > | W15 テストの無い古いコードの改修 | 完了（2026-11-10。5 条件 × 2 回、全条件に汎用の開発標準） | [report.md](results/workflow/W15/report.md)・[report.html](results/workflow/W15/report.html) |
+> | W35 pstack を、向いていると言われる使い方で試す | 試行は完了（2026-12-02。48 本。機械で決まる採点だけで、ブラインドレビューと report.html は未実施） | [report.md](results/workflow/W35/report.md) |
 >
 > 状態は「未着手」「実施中」「完了」のいずれか。「完了」は結果レポート（report.md と report.html）と採点を含む PR が main にマージされた状態を指す。
 
