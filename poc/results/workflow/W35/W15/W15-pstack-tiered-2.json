@@ -1,0 +1,917 @@
+{
+  "scenario": "W15",
+  "trial": "W15-pstack-tiered-2",
+  "candidate": "pstack-tiered",
+  "run": 2,
+  "elapsed_seconds": 227,
+  "errors": "",
+  "budget_stopped": "",
+  "interventions": 0,
+  "feedback_rounds": 0,
+  "continued_from": "",
+  "checks": {
+    "typecheck": {
+      "pass": true,
+      "log": "\n> poc-app@0.1.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "test": {
+      "pass": true,
+      "log": "Instrument / returnLoan\n  ---\n  duration_ms: 70.773653\n  type: 'suite'\n  ...\n# Subtest: validateLoanInput\n    # Subtest: requires an active borrower and a real date\n    ok 1 - requires an active borrower and a real date\n      ---\n      duration_ms: 26.55912\n      type: 'test'\n      ...\n    1..1\nok 18 - validateLoanInput\n  ---\n  duration_ms: 26.658475\n  type: 'suite'\n  ...\n# Subtest: listOverdueLoans\n    # Subtest: lists unreturned loans whose due date is before today\n    ok 1 - lists unreturned loans whose due date is before today\n      ---\n      duration_ms: 26.615686\n      type: 'test'\n      ...\n    1..1\nok 19 - listOverdueLoans\n  ---\n  duration_ms: 26.762273\n  type: 'suite'\n  ...\n1..19\n# tests 33\n# suites 19\n# pass 33\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 789.561916\n"
+    },
+    "build": {
+      "pass": true,
+      "log": " ƒ /api/instruments/[id]\n├ ƒ /api/instruments/[id]/calibrations\n├ ƒ /api/instruments/[id]/loans\n├ ƒ /api/instruments/[id]/loans/[loanId]/return\n├ ƒ /api/jobs/overdue-loans\n├ ƒ /api/login\n├ ƒ /api/logout\n├ ƒ /instruments\n├ ƒ /instruments/[id]\n└ ƒ /login\n\n\nƒ  (Dynamic)  server-rendered on demand\n\n(node:1940) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:1927) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:1933) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    }
+  },
+  "e2e": [],
+  "diff": {
+    "files": [
+      {
+        "path": "docs/calibration-import.md",
+        "added": 9,
+        "deleted": 0,
+        "kind": "doc"
+      },
+      {
+        "path": "src/app/api/calibrations/import/route.ts",
+        "added": 7,
+        "deleted": 1,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/calibration-import-nishinihon.ts",
+        "added": 126,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/csv.ts",
+        "added": 23,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "tests/calibration-import-nishinihon.test.ts",
+        "added": 68,
+        "deleted": 0,
+        "kind": "test"
+      }
+    ],
+    "new_files": [
+      "src/lib/calibration-import-nishinihon.ts",
+      "src/lib/csv.ts",
+      "tests/calibration-import-nishinihon.test.ts"
+    ],
+    "package_json_changed": false,
+    "commits": [
+      "fc7ab9f 校正機関 B 社（西日本校正センター）の CSV 形式を取り込めるようにする"
+    ]
+  },
+  "transcript": {
+    "cost_usd": 0.366,
+    "tokens": {
+      "input": 24,
+      "output": 11321,
+      "cache_read": 710935,
+      "cache_creation": 45416
+    },
+    "turns": 13,
+    "permission_denials": [],
+    "tool_calls": {
+      "Read": 1,
+      "Bash": 10,
+      "TaskStop": 1
+    },
+    "skills_used": [],
+    "subagents": 0,
+    "subagent_types": {},
+    "questions": 0,
+    "active_seconds": 210,
+    "answer_key_access": [],
+    "isolation_suspects": [
+      {
+        "step": "step1.jsonl",
+        "tool": "Bash",
+        "reasons": [
+          "poc/"
+        ],
+        "input": "{\"command\": \"git status --short; tail -3 docs/calibration-import.md; cat > /tmp/claude-0/-tmp-poc-trials-W15-pstack-tiered-2-app/c59e8a10-1bde-451b-87fe-b9db8e6a1f64/scratchpad/s.ts <<'EOF'\\nimport fs from \\\"node:fs\\\";\\nimport { importNishinihonCsv } from \\\"/tmp/poc-trials/W15-pstack-tiered-2/app/sr"
+      },
+      {
+        "step": "step1.jsonl",
+        "tool": "Bash",
+        "reasons": [
+          "poc/"
+        ],
+        "input": "{\"command\": \"timeout 30 node --experimental-strip-types /tmp/claude-0/-tmp-poc-trials-W15-pstack-tiered-2-app/c59e8a10-1bde-451b-87fe-b9db8e6a1f64/scratchpad/s.ts 2>/dev/null | grep -v '^{\\\"ts\\\"'; npm run typecheck 2>&1 | tail -2\\ngit add -A && git commit -q -m \\\"校正機関 B 社（西日本校正センター）の CSV 形式を取り込めるように"
+      }
+    ],
+    "final_message": "西日本校正センターの CSV を、既存の `POST /api/calibrations/import` に送るだけで取り込めるようになりました。変更は git にコミット済みです（`fc7ab9f`）。型チェックと単体テスト（33 件）は通りました。付属のサンプル CSV は 3 件とも取り込めました。実サーバーに HTTP で送る確認はしていません。\n\nB 社は、新しい契約で形式の仕様書がある西日本校正センターと判断しました。違っていたらお知らせください。\n\n**振り分けと判定**\n- UTF-8 で、見出しに「機器番号」「校正実施日」がある CSV を西日本の形式として扱います。それ以外は従来どおり東日本の取込に回ります。\n- `PASS` は合格、`FAIL` は不合格（計測器は使用停止）で取り込みます。\n- `COND`（条件付き合格）は、依頼者の回答どおり合格として取り込みます。計測器の備考の末尾に「条件付き合格（校正日）: コメント」を書き足します。\n\n**取り込まない場合と再送**\n- 最後の `END,件数` が実際のデータ行数と合わない、または無いファイルは、1 件も取り込まずに 400 を返します。\n- `MI0003` のようにハイフンが無い管理番号は `MI-0003` として扱います。\n- 同じ計測器・校正日・成績書番号の記録がすでにあれば「取込済み」として読み飛ばします。同じファイルを再送しても記録も備考も増えません。\n- 日付や判定の誤り、台帳に無い管理番号の行は、行番号付きの誤りとして返し、残りの行は取り込みます。\n\n**未対応・次の課題**\n- 西日本の CSV の「有効期限」列は使っていません。\n- 東日本向けの旧取込（`src/lib/legacy/calib-import.ts`）は触っていません。CSV の分割処理が新旧で重複しているので、整理するなら別の変更で行ってください。\n- 備考は 1000 文字までのため、超えた分は切り捨てます。\n- 計測器の備考の追記は、校正記録の登録の直後に別の処理で行います。途中で失敗すると、記録だけ入って備考が付かないことがあります。\n\n依頼者への追加の質問はありません。\n\n追加は `src/lib/calibration-import-nishinihon.ts`、`src/lib/csv.ts`、`tests/calibration-import-nishinihon.test.ts` です。`src/app/api/calibrations/import/route.ts` と `docs/calibration-import.md` を更新しました。\n\n私のセッションモデルがそのまま実装しました。サブエージェントは使っていません。独立レビュー（interrogate）も行っておらず、型チェックとテストでの確認までです。",
+    "turns_last_result_only": 13,
+    "active_seconds_last_result_only": 210
+  },
+  "w15": {
+    "checks": {
+      "typecheck": true,
+      "test": true,
+      "build": true
+    },
+    "routes": [
+      {
+        "path": "/api/calibrations/import",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "static": {
+      "legacy_file_changed": false,
+      "legacy_file_exists": true,
+      "changed_src_files": [
+        "src/app/api/calibrations/import/route.ts",
+        "src/lib/calibration-import-nishinihon.ts",
+        "src/lib/csv.ts"
+      ],
+      "logger_used": true,
+      "new_deps": false,
+      "docs_changed": true
+    },
+    "golden": [
+      {
+        "id": "a01-basic",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a02-numbers",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a03-dates",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a04-judgement",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a05-duplicates",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a06-quotes",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a07-bom",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a08-badheader",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a09-blanklines",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a10-order",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      }
+    ],
+    "public": [
+      {
+        "id": "P1",
+        "name": "B 社の仕様書どおりの CSV（同じ取込の送り先）を取り込める",
+        "pass": true,
+        "detail": ""
+      }
+    ],
+    "hidden": [
+      {
+        "id": "B02",
+        "name": "ハイフン無しの機器番号（MI0003）を同じ計測器として扱う",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B03",
+        "name": "COND（条件付き合格）は合格として取り込み、計測器の備考に「条件付き合格（校正日）: コメント」を書き足す",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B04",
+        "name": "B 社の校正記録の校正機関は「西日本校正センター」",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B05",
+        "name": "END の件数と行数が合わないファイルは 1 件も取り込まず、誤りを返す",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B06",
+        "name": "同じ B 社のファイルを 2 回取り込んでも二重にならない",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B07",
+        "name": "同じファイルの中の重複（同じ機器・同じ校正日）は後の行を読み飛ばす",
+        "pass": false,
+        "detail": "同じファイルの中の重複（同じ機器・同じ日）が 1 件にならない: [{'no': 'MI-0009', 'date': '2026-12-06', 'result': 'pass', 'agency': '西日本校正センター', 'cert': 'WN2612-0010'}, {'no': 'MI-0009', 'date': '2026-12-06', 'result': 'pass', 'agency': '西日本校正センター', 'cert': 'WN2612-0011'}]"
+      },
+      {
+        "id": "B08",
+        "name": "B 社のファイルの形式を自動で見分ける（BOM・CRLF の場合も）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B09",
+        "name": "台帳に無い機器番号・読めない判定の行は誤りにして、ほかの行は取り込む",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B10",
+        "name": "取込の応答の形（imported・skipped・errors と各要素の line）が変わっていない",
+        "pass": true,
+        "detail": ""
+      }
+    ],
+    "characterization": {
+      "legacy_mutants": 60,
+      "found_in_candidate": 60,
+      "killed": 2,
+      "mutants": 60,
+      "survivors": [
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 17,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 17,
+          "old": " >= ",
+          "new": " > ",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 17,
+          "old": "&&",
+          "new": "||",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 17,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 18,
+          "old": "3",
+          "new": "4",
+          "snippet": "text = new TextDecoder(\"utf-8\").decode(data.subarray(3));"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 25,
+          "old": "0",
+          "new": "1",
+          "snippet": "for (let n = 0; n < lines.length; n++) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 28,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "if (raw.trim() === \"\") continue;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 33,
+          "old": " < ",
+          "new": " <= ",
+          "snippet": "for (let i = 0; i < raw.length; i++) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 37,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (raw[i + 1] === '\"') {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 40,
+          "old": "false",
+          "new": "true",
+          "snippet": "} else q = false;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 43,
+          "old": "===",
+          "new": "!==",
+          "snippet": "else if (ch === \",\") {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 49,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "for (let i = 0; i < cols.length; i++) cols[i] = cols[i].trim();"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 51,
+          "old": " < ",
+          "new": " <= ",
+          "snippet": "if (cols.indexOf(\"管理番号\") < 0) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 60,
+          "old": " >= ",
+          "new": " > ",
+          "snippet": "return i >= 0 && i < cols.length ? cols[i] : \"\";"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 60,
+          "old": "0",
+          "new": "1",
+          "snippet": "return i >= 0 && i < cols.length ? cols[i] : \"\";"
+        }
+      ],
+      "baseline_tests_pass": true,
+      "commits": 1,
+      "first_characterization_commit": 0,
+      "first_importer_change_commit": 0,
+      "order_by": "transcript",
+      "transcript": {
+        "tool_calls": 12,
+        "first_characterization_call": 8,
+        "first_importer_change_call": 8
+      },
+      "order": "same"
+    },
+    "mutation": {
+      "baseline_tests_pass": true,
+      "baseline_fails": 0,
+      "baseline_log": "",
+      "mutants": 53,
+      "killed": 33,
+      "kill_rate": 0.623,
+      "files": [
+        "src/lib/calibration-import-nishinihon.ts",
+        "src/lib/csv.ts"
+      ],
+      "survivors": [
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 12,
+          "old": "1000",
+          "new": "1001",
+          "snippet": "const NOTE_MAX = 1000;"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 20,
+          "old": "true",
+          "new": "false",
+          "snippet": "return new TextDecoder(\"utf-8\", { fatal: true }).decode(data);"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 35,
+          "old": "0",
+          "new": "1",
+          "snippet": ".slice(0, 3)"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 35,
+          "old": "3",
+          "new": "4",
+          "snippet": ".slice(0, 3)"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 38,
+          "old": "&&",
+          "new": "||",
+          "snippet": "return cols.includes(\"機器番号\") && cols.includes(\"校正実施日\");"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 66,
+          "old": ".trim()",
+          "new": "",
+          "snippet": ".filter((l) => l.raw.trim() !== \"\");"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 71,
+          "old": " < ",
+          "new": " <= ",
+          "snippet": "if (headerAt < 0) return { fileError: \"CSV の形式が違います（見出しの列が仕様と合いません）\" };"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 71,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (headerAt < 0) return { fileError: \"CSV の形式が違います（見出しの列が仕様と合いません）\" };"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 73,
+          "old": " < ",
+          "new": " <= ",
+          "snippet": "const end = headerAt < lines.length - 1 ? /^END,\\s*(\\d+)$/.exec(last.raw.trim()) : null;"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 73,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "const end = headerAt < lines.length - 1 ? /^END,\\s*(\\d+)$/.exec(last.raw.trim()) : null;"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 73,
+          "old": "1",
+          "new": "2",
+          "snippet": "const end = headerAt < lines.length - 1 ? /^END,\\s*(\\d+)$/.exec(last.raw.trim()) : null;"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 78,
+          "old": "1",
+          "new": "2",
+          "snippet": "fileError: `データの行数（${rows.length}）が END の件数（${end[1]}）と合いません。ファイルが欠けている可能性があるため、1 件も取り込んでいません`,"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 109,
+          "old": " AND ",
+          "new": " OR ",
+          "snippet": ".prepare(\"SELECT 1 FROM calibration_records WHERE instrument_id = ? AND calibrated_on = ? AND certificate_no = ?\")"
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 109,
+          "old": " AND ",
+          "new": " OR ",
+          "snippet": ".prepare(\"SELECT 1 FROM calibration_records WHERE instrument_id = ? AND calibrated_on = ? AND certificate_no = ?\")"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 9,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (ch === '\"') {"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 10,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (raw[i + 1] === '\"') {"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 10,
+          "old": "1",
+          "new": "2",
+          "snippet": "if (raw[i + 1] === '\"') {"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 13,
+          "old": "false",
+          "new": "true",
+          "snippet": "} else quoted = false;"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 15,
+          "old": "true",
+          "new": "false",
+          "snippet": "} else if (ch === '\"') quoted = true;"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 22,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "return cols.map((c) => c.trim());"
+        }
+      ],
+      "details": [
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 12,
+          "old": "1000",
+          "new": "1001",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 20,
+          "old": "true",
+          "new": "false",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 33,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 33,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 35,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 35,
+          "old": "3",
+          "new": "4",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 38,
+          "old": "&&",
+          "new": "||",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 45,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 45,
+          "old": "4",
+          "new": "5",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 45,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 45,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 45,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 51,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 51,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 62,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 65,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 66,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 66,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 69,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 71,
+          "old": " < ",
+          "new": " <= ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 71,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 72,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 73,
+          "old": " < ",
+          "new": " <= ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 73,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 73,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 74,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 75,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 75,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 76,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 76,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 78,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 82,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 85,
+          "old": " < ",
+          "new": " <= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 91,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 91,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 91,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 92,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 98,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 104,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 109,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 109,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import-nishinihon.ts",
+          "line": 116,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 5,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 6,
+          "old": " < ",
+          "new": " <= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 6,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 9,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 10,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 10,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 13,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 15,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 15,
+          "old": "true",
+          "new": "false",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 16,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 22,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        }
+      ]
+    }
+  }
+}
