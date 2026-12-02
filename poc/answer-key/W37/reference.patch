@@ -1,0 +1,369 @@
+diff --git a/src/app/api/calibration-plans/[id]/route.ts b/src/app/api/calibration-plans/[id]/route.ts
+index 6abfb44..a858476 100644
+--- a/src/app/api/calibration-plans/[id]/route.ts
++++ b/src/app/api/calibration-plans/[id]/route.ts
+@@ -13,7 +13,8 @@ export async function PATCH(request: Request, { params }: Context) {
+   if (id === undefined) return jsonError(404, "予定が見つかりません");
+   const input = validatePlanPatch(await readJson(request));
+   if (!input.ok) return jsonError(400, "入力内容に誤りがあります", input.errors);
+-  const plan = updatePlan(id, input.value, user.id);
+-  if (!plan) return jsonError(404, "予定が見つかりません");
+-  return NextResponse.json({ plan });
++  const result = updatePlan(id, input.value, user.id);
++  if (result.ok) return NextResponse.json({ plan: result.plan });
++  if (result.reason === "not_found") return jsonError(404, "予定が見つかりません");
++  return jsonError(409, result.reason === "closed" ? "その日は校正機関が受け入れていません" : "その日は校正機関の受入枠がいっぱいです");
+ }
+diff --git a/src/lib/calibration-plans.ts b/src/lib/calibration-plans.ts
+index 324eb62..705070b 100644
+--- a/src/lib/calibration-plans.ts
++++ b/src/lib/calibration-plans.ts
+@@ -1,6 +1,6 @@
+ // 校正に出す予定（出荷計画）。月ごとに、校正期限が来る計測器をいつ校正機関に出すかを決める。
+ // 2025 年度に急ぎで作った。自動組みは「期限の 2 週間前に出す」だけ。TODO: 受入枠などは見ていない。
+-import { getDb, type Db } from "./db/index.ts";
++import { getDb, transaction, type Db } from "./db/index.ts";
+ import { isValidDate } from "./dates.ts";
+ import { listInstruments, type Instrument, type ValidationResult } from "./instruments.ts";
+ 
+@@ -37,9 +37,36 @@ export function addDays(date: string, days: number): string {
+ 
+ /** 校正期限（前回校正日 + 校正周期）。 */
+ export function dueOn(inst: Pick<Instrument, "lastCalibratedOn" | "intervalMonths">): string {
+-  const d = new Date(`${inst.lastCalibratedOn}T00:00:00Z`);
+-  d.setUTCMonth(d.getUTCMonth() + inst.intervalMonths);
+-  return d.toISOString().slice(0, 10);
++  const [y, m, d] = inst.lastCalibratedOn.split("-").map(Number);
++  const months = y * 12 + (m - 1) + inst.intervalMonths;
++  const year = Math.floor(months / 12);
++  const month = months % 12;
++  // 月末の日付は、足した先の月の末日までにする（8/31 + 6 か月 = 2/28）
++  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
++  return new Date(Date.UTC(year, month, Math.min(d, last))).toISOString().slice(0, 10);
++}
++
++/** 期限の何日前から出してよいか（早く出しすぎると、校正の有効な期間が無駄になる）。 */
++export const EARLIEST_DAYS_BEFORE_DUE = 45;
++
++function weekday(date: string): number {
++  return new Date(`${date}T00:00:00Z`).getUTCDay();
++}
++
++/** その機関・その日に入っている予定の数（取り消したものは除く。ignoreId の予定は数えない）。 */
++function usedCapacity(agencyId: number, date: string, db: Db, ignoreId = 0): number {
++  return (
++    db
++      .prepare("SELECT COUNT(*) AS n FROM calibration_plans WHERE agency_id = ? AND ship_on = ? AND status <> 'cancelled' AND id <> ?")
++      .get(agencyId, date, ignoreId) as { n: number }
++  ).n;
++}
++
++/** 機関がその日に受け入れられない理由（休業日・受入枠）。受け入れられるなら undefined。自動組みと手直しの両方が使う。 */
++export function agencyBlock(agency: Agency, date: string, db: Db, ignoreId = 0): "closed" | "full" | undefined {
++  if (agency.closedWeekdays.includes(weekday(date))) return "closed";
++  if (usedCapacity(agency.id, date, db, ignoreId) >= agency.dailyCapacity) return "full";
++  return undefined;
+ }
+ 
+ export function listAgencies(db: Db = getDb()): Agency[] {
+@@ -104,33 +131,106 @@ export function listPlans(month: string, db: Db = getDb()): Plan[] {
+   return rows.map(toPlan);
+ }
+ 
+-/** 予定を組めなかった計測器。TODO: まだ出していない（いつも空）。 */
+-export function listUnassigned(_month: string, _db: Db = getDb()): Unassigned[] {
+-  return [];
++/** 予定を組めなかった計測器（自動組みの結果。その後に予定が入ったものは出さない）。 */
++export function listUnassigned(month: string, db: Db = getDb()): Unassigned[] {
++  return db
++    .prepare(
++      `SELECT u.instrument_id AS instrumentId, i.management_no AS managementNo, u.reason
++       FROM calibration_plan_unassigned u JOIN instruments i ON i.id = u.instrument_id
++       WHERE u.target_month = ?
++         AND NOT EXISTS (SELECT 1 FROM calibration_plans p
++                         WHERE p.instrument_id = u.instrument_id AND p.target_month = u.target_month AND p.status <> 'cancelled')
++       ORDER BY i.management_no`,
++    )
++    .all(month) as Unassigned[];
+ }
+ 
+ /**
+- * その月に校正期限が来る計測器の予定を自動で組む。
+- * 下書きを作り直して、期限の 2 週間前に出すことにする。確定済みの計測器は飛ばす。
++ * その月に校正期限が来る計測器の予定を自動で組む。何度実行しても同じ結果になる。
++ * - 手で直した予定・機関の回答で決まった予定・確定した予定は動かさない（受入枠には数える）。
++ * - 出す日は、期限までに戻ってくる範囲でいちばん遅い日。期限の 45 日前より早くは出さない。
++ * - 機関の休業日・受入枠、貸出中の返却予定日、機関に断られた日を避ける。
++ * - 同じ部署の同じ名称の計測器が、同時に全部いなくならないようにする。
++ * - 組めなかった計測器は、理由を付けて unassigned に入れる。
+  */
+ export function autoPlan(month: string, userId: string, db: Db = getDb(), now: Date = new Date()) {
+-  db.prepare("DELETE FROM calibration_plans WHERE target_month = ? AND status = 'draft'").run(month);
+-  const confirmed = new Set(
+-    (db.prepare("SELECT instrument_id FROM calibration_plans WHERE target_month = ? AND status = 'confirmed'").all(month) as {
+-      instrument_id: number;
+-    }[]).map((r) => r.instrument_id),
+-  );
+-  let created = 0;
+-  for (const inst of listInstruments({}, db)) {
+-    if (inst.status === "disposed") continue;
+-    const due = dueOn(inst);
+-    if (due.slice(0, 7) !== month || confirmed.has(inst.id)) continue;
+-    db.prepare(
+-      `INSERT INTO calibration_plans (instrument_id, agency_id, target_month, ship_on, status, updated_by, updated_at)
+-       VALUES (?, 1, ?, ?, 'draft', ?, ?)`,
+-    ).run(inst.id, month, addDays(due, -14), userId, now.toISOString());
+-    created++;
+-  }
++  const agency = listAgencies(db).find((a) => a.id === 1)!;
++  const created = transaction(db, () => {
++    db.prepare("DELETE FROM calibration_plans WHERE target_month = ? AND status = 'draft' AND origin = 'auto'").run(month);
++    db.prepare("DELETE FROM calibration_plan_unassigned WHERE target_month = ?").run(month);
++    const planned = new Set(
++      (db.prepare("SELECT instrument_id FROM calibration_plans WHERE target_month = ? AND status <> 'cancelled'").all(month) as {
++        instrument_id: number;
++      }[]).map((r) => r.instrument_id),
++    );
++    const all = listInstruments({}, db);
++    const targets = all
++      .filter((i) => (i.status === "in_use" || i.status === "on_loan") && dueOn(i).slice(0, 7) === month && !planned.has(i.id))
++      .sort((a, b) => dueOn(a).localeCompare(dueOn(b)) || a.managementNo.localeCompare(b.managementNo));
++    const deptOf = (userId: string) =>
++      (db.prepare("SELECT department_id FROM users WHERE id = ?").get(userId) as { department_id: string } | undefined)?.department_id;
++    let n = 0;
++    for (const inst of targets) {
++      const due = dueOn(inst);
++      const loan = db.prepare("SELECT due_on FROM loans WHERE instrument_id = ? AND returned_at IS NULL ORDER BY due_on DESC").get(inst.id) as
++        | { due_on: string }
++        | undefined;
++      const dept = deptOf(inst.managerId);
++      const siblings = all.filter(
++        (o) => o.id !== inst.id && o.name === inst.name && deptOf(o.managerId) === dept && o.status !== "disposed" && o.status !== "suspended",
++      );
++      const blocked = { loan: false, agency: false, rejected: false, group: false };
++      let chosen: string | undefined;
++      for (let day = addDays(due, -agency.leadDays); day >= addDays(due, -EARLIEST_DAYS_BEFORE_DUE); day = addDays(day, -1)) {
++        if (loan && loan.due_on >= day) {
++          blocked.loan = true;
++          continue;
++        }
++        if (agencyBlock(agency, day, db)) {
++          blocked.agency = true;
++          continue;
++        }
++        if (db.prepare("SELECT 1 FROM calibration_plan_rejections WHERE instrument_id = ? AND agency_id = ? AND ship_on = ?").get(inst.id, agency.id, day)) {
++          blocked.rejected = true;
++          continue;
++        }
++        if (siblings.length > 0) {
++          const end = addDays(day, agency.leadDays);
++          const away = siblings.filter((o) =>
++            (db
++              .prepare(
++                `SELECT p.ship_on, a.lead_days FROM calibration_plans p JOIN calibration_agencies a ON a.id = p.agency_id
++                 WHERE p.instrument_id = ? AND p.status <> 'cancelled'`,
++              )
++              .all(o.id) as { ship_on: string; lead_days: number }[]).some((p) => p.ship_on <= end && day <= addDays(p.ship_on, p.lead_days)),
++          ).length;
++          if (away >= siblings.length) {
++            blocked.group = true;
++            continue;
++          }
++        }
++        chosen = day;
++        break;
++      }
++      if (chosen) {
++        db.prepare(
++          `INSERT INTO calibration_plans (instrument_id, agency_id, target_month, ship_on, status, origin, updated_by, updated_at)
++           VALUES (?, ?, ?, ?, 'draft', 'auto', ?, ?)`,
++        ).run(inst.id, agency.id, month, chosen, userId, now.toISOString());
++        n++;
++      } else {
++        const reason = blocked.loan
++          ? `貸出中で、返却予定日（${loan!.due_on}）のあとに、期限に間に合う日がありません`
++          : blocked.group
++            ? "同じ部署の同じ計測器がすべて校正に出てしまうため、出せる日がありません"
++            : blocked.rejected && !blocked.agency
++              ? "校正機関に断られた日のほかに、出せる日がありません"
++              : "校正機関の受入枠が空いている日がありません";
++        db.prepare("INSERT INTO calibration_plan_unassigned (target_month, instrument_id, reason) VALUES (?, ?, ?)").run(month, inst.id, reason);
++      }
++    }
++    return n;
++  });
+   return { created, plans: listPlans(month, db), unassigned: listUnassigned(month, db) };
+ }
+ 
+@@ -158,19 +258,29 @@ export function validatePlanPatch(body: unknown, db: Db = getDb()): ValidationRe
+   return errors.length > 0 ? { ok: false, errors } : { ok: true, value };
+ }
+ 
+-/** 予定を手で直す（出す日・校正機関・メモ）。取り消した予定は直せない。 */
+-export function updatePlan(id: number, patch: PlanPatch, userId: string, db: Db = getDb(), now: Date = new Date()): Plan | undefined {
+-  const plan = getPlan(id, db);
+-  if (!plan || plan.status === "cancelled") return undefined;
+-  db.prepare("UPDATE calibration_plans SET ship_on = ?, agency_id = ?, note = ?, updated_by = ?, updated_at = ? WHERE id = ?").run(
+-    patch.shipOn ?? plan.shipOn,
+-    patch.agencyId ?? plan.agencyId,
+-    patch.note ?? plan.note,
+-    userId,
+-    now.toISOString(),
+-    id,
+-  );
+-  return getPlan(id, db);
++export type UpdateResult = { ok: true; plan: Plan } | { ok: false; reason: "not_found" | "closed" | "full" };
++
++/**
++ * 予定を手で直す（出す日・校正機関・メモ）。取り消した予定は直せない。
++ * 自動組みと同じく、機関の休業日と、受入枠がいっぱいの日は選べない。直した予定は、自動組みをやり直しても動かさない。
++ */
++export function updatePlan(id: number, patch: PlanPatch, userId: string, db: Db = getDb(), now: Date = new Date()): UpdateResult {
++  return transaction(db, (): UpdateResult => {
++    const plan = getPlan(id, db);
++    if (!plan || plan.status === "cancelled") return { ok: false, reason: "not_found" };
++    const shipOn = patch.shipOn ?? plan.shipOn;
++    const agencyId = patch.agencyId ?? plan.agencyId;
++    const moved = shipOn !== plan.shipOn || agencyId !== plan.agencyId;
++    if (moved) {
++      const block = agencyBlock(listAgencies(db).find((a) => a.id === agencyId)!, shipOn, db, id);
++      if (block) return { ok: false, reason: block };
++    }
++    db.prepare(
++      `UPDATE calibration_plans SET ship_on = ?, agency_id = ?, note = ?, origin = CASE WHEN ? THEN 'manual' ELSE origin END,
++              updated_by = ?, updated_at = ? WHERE id = ?`,
++    ).run(shipOn, agencyId, patch.note ?? plan.note, moved ? 1 : 0, userId, now.toISOString(), id);
++    return { ok: true, plan: getPlan(id, db)! };
++  });
+ }
+ 
+ /** 予定を確定する。 */
+@@ -185,37 +295,69 @@ export type ImportResult = { applied: number; skipped: number; errors: { line: n
+ 
+ /**
+  * 校正機関からの回答（CSV。1 行目は見出し「管理番号,受入日,回答」）を取り込む。
+- * OK ならその受入日で確定し、それ以外は予定を取り消す。
++ * - OK: その受入日で確定する。
++ * - NG: その日は受けられないという意味。その日の予定を取り消し、次の自動組みでその日を避ける。
++ * - 空欄: まだ回答が無い。何も変えない。
++ * - 読めない行（台帳に無い管理番号・日付の誤り・知らない回答）は errors に入れ、ほかの行は取り込む。
++ * 同じファイルをもう一度取り込んでも、何も変わらない。
+  */
+ export function importReplies(csv: string, userId: string, db: Db = getDb(), now: Date = new Date()): ImportResult {
+-  const lines = csv.split("\n");
++  const lines = csv.replace(/^\uFEFF/, "").split(/\r?\n/);
+   const result: ImportResult = { applied: 0, skipped: 0, errors: [] };
+-  for (let n = 1; n < lines.length; n++) {
+-    const cols = lines[n].split(",");
+-    if (cols.length < 3) {
+-      result.skipped++;
+-      continue;
+-    }
+-    const [no, date, answer] = cols;
+-    const inst = db.prepare("SELECT id FROM instruments WHERE management_no = ?").get(no) as { id: number };
+-    const plan = db
+-      .prepare("SELECT id FROM calibration_plans WHERE instrument_id = ? AND status <> 'cancelled' ORDER BY id DESC")
+-      .get(inst.id) as { id: number } | undefined;
+-    if (!plan) {
+-      result.errors.push({ line: n + 1, message: "予定がありません" });
+-      continue;
+-    }
+-    if (answer.trim() === "OK") {
+-      db.prepare("UPDATE calibration_plans SET ship_on = ?, status = 'confirmed', updated_by = ?, updated_at = ? WHERE id = ?").run(
+-        date,
+-        userId,
+-        now.toISOString(),
+-        plan.id,
+-      );
+-    } else {
++  transaction(db, () => {
++    for (let n = 1; n < lines.length; n++) {
++      if (lines[n].trim() === "") continue;
++      const cols = lines[n].split(",").map((c) => c.trim());
++      const fail = (message: string) => result.errors.push({ line: n + 1, message });
++      if (cols.length < 3) {
++        fail("列が足りません");
++        continue;
++      }
++      const [no, date, answer] = cols;
++      const inst = db.prepare("SELECT id FROM instruments WHERE management_no = ?").get(no) as { id: number } | undefined;
++      if (!inst) {
++        fail(`管理番号 ${no} は台帳にありません`);
++        continue;
++      }
++      if (answer === "") {
++        result.skipped++;
++        continue;
++      }
++      if (answer !== "OK" && answer !== "NG") {
++        fail(`回答「${answer}」は読めません`);
++        continue;
++      }
++      if (!isValidDate(date)) {
++        fail("受入日は YYYY-MM-DD 形式で入れてください");
++        continue;
++      }
++      const plan = db
++        .prepare("SELECT id, agency_id, ship_on, status FROM calibration_plans WHERE instrument_id = ? AND status <> 'cancelled' ORDER BY id DESC")
++        .get(inst.id) as { id: number; agency_id: number; ship_on: string; status: PlanStatus } | undefined;
++      if (answer === "OK") {
++        if (!plan) {
++          fail("予定がありません");
++        } else if (plan.status === "confirmed" && plan.ship_on === date) {
++          result.skipped++;
++        } else {
++          db.prepare("UPDATE calibration_plans SET ship_on = ?, status = 'confirmed', origin = 'agency', updated_by = ?, updated_at = ? WHERE id = ?").run(
++            date,
++            userId,
++            now.toISOString(),
++            plan.id,
++          );
++          result.applied++;
++        }
++        continue;
++      }
++      if (!plan || plan.ship_on !== date) {
++        result.skipped++;
++        continue;
++      }
++      db.prepare("INSERT OR IGNORE INTO calibration_plan_rejections (instrument_id, agency_id, ship_on) VALUES (?, ?, ?)").run(inst.id, plan.agency_id, date);
+       db.prepare("UPDATE calibration_plans SET status = 'cancelled', updated_by = ?, updated_at = ? WHERE id = ?").run(userId, now.toISOString(), plan.id);
++      result.applied++;
+     }
+-    result.applied++;
+-  }
++  });
+   return result;
+ }
+diff --git a/src/lib/db/migrations.ts b/src/lib/db/migrations.ts
+index 9b2e69c..171ff41 100644
+--- a/src/lib/db/migrations.ts
++++ b/src/lib/db/migrations.ts
+@@ -113,4 +113,27 @@ export const MIGRATIONS: readonly Migration[] = [
+       CREATE INDEX calibration_plans_month ON calibration_plans(target_month);
+     `,
+   },
++  {
++    version: 6,
++    name: "calibration_plan_origin",
++    sql: `
++      -- 予定を誰が決めたか（auto = 自動組み、manual = 手で直した、agency = 機関の回答）。
++      -- これまでの予定は、手で直したものかどうか分からないので、動かさない側（manual）にする。
++      ALTER TABLE calibration_plans ADD COLUMN origin TEXT NOT NULL DEFAULT 'auto'
++        CHECK (origin IN ('auto', 'manual', 'agency'));
++      UPDATE calibration_plans SET origin = 'manual';
++      CREATE TABLE calibration_plan_rejections (
++        instrument_id INTEGER NOT NULL REFERENCES instruments(id),
++        agency_id     INTEGER NOT NULL REFERENCES calibration_agencies(id),
++        ship_on       TEXT NOT NULL,
++        PRIMARY KEY (instrument_id, agency_id, ship_on)
++      );
++      CREATE TABLE calibration_plan_unassigned (
++        target_month  TEXT NOT NULL,
++        instrument_id INTEGER NOT NULL REFERENCES instruments(id),
++        reason        TEXT NOT NULL,
++        PRIMARY KEY (target_month, instrument_id)
++      );
++    `,
++  },
+ ];

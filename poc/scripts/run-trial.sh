@@ -126,7 +126,7 @@ fi
 # W13: 同じ題材の初期状態（W12 の base.patch の写し。poc/tasks/wf-W13-design.md）
 [[ -z "$INJECT" && "$SCENARIO" == W13 ]] && INJECT="$ROOT/poc/answer-key/W13/base.patch"
 # W14・W15: 同じ題材に、その W に必要なものを足した初期状態（poc/tasks/wf-W14-design.md・wf-W15-design.md）
-[[ -z "$INJECT" && ( "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ) ]] && INJECT="$ROOT/poc/answer-key/$SCENARIO/base.patch"
+[[ -z "$INJECT" && ( "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ) ]] && INJECT="$ROOT/poc/answer-key/$SCENARIO/base.patch"
 # W20（レビューの組み合わせの評価。poc/tasks/wf-W20-design.md）: 回の名前は <題材>-<繰り返し>（例 c2-1）。
 # 題材（answer-key/W20/cases/<題材>/）の base に書いた W の初期状態を当てる（base が無ければ poc-app のまま）
 # W21（見つけにくい問題でのレビューの比較。poc/tasks/wf-W21-design.md）も同じ形（answer-key/W21/cases/）。
@@ -192,7 +192,7 @@ elif [[ -n "${POC_STANDARD:-}" ]]; then
 fi
 # W13・W14・W15: 全条件の作業用コピーで、アプリの CLAUDE.md の末尾に汎用の開発標準（poc/standards/generic-dev-standard.md の
 # 区切りのコメントより下。全 W 同じ文面）を足す（2026-11-10 コーディネーター・ユーザー承認）。初期状態の一部なので候補からは差分に見えない
-if [[ "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || ( ( "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 ) && -f "$E2_DIR/standard" ) ]]; then
+if [[ "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 || ( ( "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 ) && -f "$E2_DIR/standard" ) ]]; then
   STD="$ROOT/poc/standards/generic-dev-standard.md"
   { echo; sed '1,/^-->$/d' "$STD"; } >> "$APP/CLAUDE.md"
   sha256sum "$STD" | sed "s#$ROOT/##" > "$OUT/dev-standard"
@@ -458,7 +458,7 @@ if [[ "$SCENARIO" == W13 ]]; then
 fi
 # W14・W15: W12 と同じ ask-po（依頼者役は answer_persona.py。回答シートは answer-key/<W>/persona.md）。
 # 許可リストへの追加は ask-po だけ（2026-11-10 コーディネーター承認）
-if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ]]; then
+if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ]]; then
   mkdir -p "$WORK/bin"
   cp "$ROOT/poc/scripts/ask-po" "$WORK/bin/ask-po"
   chmod +x "$WORK/bin/ask-po"
@@ -482,7 +482,7 @@ else
     # W13 も依頼者に質問できるので W12 と同じ文言
     [[ "$SCENARIO" == W13 ]] && SUFFIX_MODE=w12
     # W14・W15 も依頼者（品質保証部の担当者）に質問できるので同じ文言
-    [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ]] && SUFFIX_MODE=w12
+    [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ]] && SUFFIX_MODE=w12
   fi
   case "$SUFFIX_MODE" in
     # W12: 依頼者に質問できることを伝える（ask-po と、メッセージでの質問の両方）。工程を省かないことは新文言と同じ
@@ -530,7 +530,7 @@ else
   # W12: 質問はメッセージ本文か ask-po で受ける。質問ツールは無人では答えられないので外す（W3 と同じ）
   [[ "$SCENARIO" == W12 ]] && EXTRA=(--disallowedTools AskUserQuestion)
   [[ "$SCENARIO" == W13 ]] && EXTRA=(--disallowedTools AskUserQuestion)
-  [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ]] && EXTRA=(--disallowedTools AskUserQuestion)
+  [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ]] && EXTRA=(--disallowedTools AskUserQuestion)
 fi
 # W7a の後の手順（Compound Engineering は学んだことを残す /ce-compound。落とし穴の指摘のやり取りが終わってから行う）
 POST_STEPS=()
@@ -777,7 +777,7 @@ run_step() {  # run_step <番号> <プロンプト>
 }
 
 qa_answer() {  # qa_answer <ステップ> <通し番号>: 回答役に答えさせ、回答文を出す（質問が無ければ何も出さない）
-  if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ]]; then
+  if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ]]; then
     POC_ANSWER_HOME="$WORK/answerer-home" python3 "$ROOT/poc/scripts/answer_persona.py" "$SCENARIO" message "$OUT" "$APP" "$(cat "$OUT/baseline-commit")" "$1" "$2"
   elif [[ "$SCENARIO" == W13 ]]; then
     POC_ANSWER_HOME="$WORK/answerer-home" python3 "$ROOT/poc/scripts/answer_w13.py" message "$OUT" "$APP" "$(cat "$OUT/baseline-commit")" "$1" "$2"
@@ -788,11 +788,11 @@ qa_answer() {  # qa_answer <ステップ> <通し番号>: 回答役に答えさ�
   fi
 }
 qa_loop() {  # W3・W12: 直前のステップの最後のメッセージに質問があれば、回答役の回答で続ける（上限 MAX_QA 回）
-  [[ "$SCENARIO" == W3 || "$SCENARIO" == W12 || "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ]] || return 0
+  [[ "$SCENARIO" == W3 || "$SCENARIO" == W12 || "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ]] || return 0
   local reply
   while :; do
     # W12 は上限に達したら答えるのをやめる（締め切りの定型文は送らない。続きは介入の定型文で進める）
-    [[ ( "$SCENARIO" == W12 || "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ) && "$QA" -ge "$MAX_QA" ]] && { echo "qa limit $MAX_QA reached" >> "$OUT/errors.log"; return 0; }
+    [[ ( "$SCENARIO" == W12 || "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ) && "$QA" -ge "$MAX_QA" ]] && { echo "qa limit $MAX_QA reached" >> "$OUT/errors.log"; return 0; }
     if [[ "$QA" -ge "$MAX_QA" ]]; then
       # 上限に達した後も質問が続くときは、締め切りの定型文を 1 回だけ送る（qa-closed.log に記録）
       if [[ ! -s "$OUT/qa-closed.log" ]] && ! over_budget; then
@@ -833,7 +833,7 @@ if [[ "$SCENARIO" == W13 ]]; then
   for _ in $(seq 1 20); do [[ -S "$WORK/po.sock" ]] && break; sleep 0.5; done
 fi
 # W14・W15・W19: 依頼者役（answer_persona.py）を W12 と同じく裏で起動する。W19 は人間の代理人も兼ねる（POC_PROXY=0 で対照。記録は raw/<ID>/proxy）
-if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 ]]; then
+if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENARIO" == W37 ]]; then
   mkdir -p "$WORK/answerer-home"
   [[ "$SCENARIO" == W19 ]] && echo "${POC_PROXY:-1}" > "$OUT/proxy"
   POC_ANSWER_HOME="$WORK/answerer-home" python3 "$ROOT/poc/scripts/answer_persona.py" "$SCENARIO" serve "$OUT" "$APP" "$(cat "$OUT/baseline-commit")" "$WORK/po.sock" \
