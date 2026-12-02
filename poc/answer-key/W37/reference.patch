@@ -14,8 +14,25 @@ index 6abfb44..a858476 100644
 +  if (result.reason === "not_found") return jsonError(404, "予定が見つかりません");
 +  return jsonError(409, result.reason === "closed" ? "その日は校正機関が受け入れていません" : "その日は校正機関の受入枠がいっぱいです");
  }
+diff --git a/src/app/api/instruments/[id]/loans/route.ts b/src/app/api/instruments/[id]/loans/route.ts
+index 88dc757..735e07b 100644
+--- a/src/app/api/instruments/[id]/loans/route.ts
++++ b/src/app/api/instruments/[id]/loans/route.ts
+@@ -23,9 +23,9 @@ export async function POST(request: Request, { params }: Context) {
+   if (!input.ok) return jsonError(400, "入力内容に誤りがあります", input.errors);
+   const result = lendInstrument(id, input.value);
+   if (!result.ok) {
+-    return result.reason === "not_found"
+-      ? jsonError(404, "計測器が見つかりません")
+-      : jsonError(409, "使用中の計測器だけを貸し出せます");
++    if (result.reason === "not_found") return jsonError(404, "計測器が見つかりません");
++    if (result.reason === "planned") return jsonError(409, "返却予定日が、確定した校正に出す日をまたいでいます");
++    return jsonError(409, "使用中の計測器だけを貸し出せます");
+   }
+   return NextResponse.json({ loan: result.loan }, { status: 201 });
+ }
 diff --git a/src/lib/calibration-plans.ts b/src/lib/calibration-plans.ts
-index 324eb62..705070b 100644
+index 324eb62..8331351 100644
 --- a/src/lib/calibration-plans.ts
 +++ b/src/lib/calibration-plans.ts
 @@ -1,6 +1,6 @@
@@ -66,7 +83,7 @@ index 324eb62..705070b 100644
  }
  
  export function listAgencies(db: Db = getDb()): Agency[] {
-@@ -104,33 +131,106 @@ export function listPlans(month: string, db: Db = getDb()): Plan[] {
+@@ -104,33 +131,113 @@ export function listPlans(month: string, db: Db = getDb()): Plan[] {
    return rows.map(toPlan);
  }
  
@@ -141,8 +158,14 @@ index 324eb62..705070b 100644
 +        (o) => o.id !== inst.id && o.name === inst.name && deptOf(o.managerId) === dept && o.status !== "disposed" && o.status !== "suspended",
 +      );
 +      const blocked = { loan: false, agency: false, rejected: false, group: false };
++      // 残りが校正中のものだけなら、いつ戻るか分からないので自動では組まない
++      const allOut = siblings.length > 0 && siblings.every((o) => o.status === "calibrating");
 +      let chosen: string | undefined;
 +      for (let day = addDays(due, -agency.leadDays); day >= addDays(due, -EARLIEST_DAYS_BEFORE_DUE); day = addDays(day, -1)) {
++        if (allOut) {
++          blocked.group = true;
++          break;
++        }
 +        if (loan && loan.due_on >= day) {
 +          blocked.loan = true;
 +          continue;
@@ -158,6 +181,7 @@ index 324eb62..705070b 100644
 +        if (siblings.length > 0) {
 +          const end = addDays(day, agency.leadDays);
 +          const away = siblings.filter((o) =>
++            o.status === "calibrating" ||
 +            (db
 +              .prepare(
 +                `SELECT p.ship_on, a.lead_days FROM calibration_plans p JOIN calibration_agencies a ON a.id = p.agency_id
@@ -195,7 +219,7 @@ index 324eb62..705070b 100644
    return { created, plans: listPlans(month, db), unassigned: listUnassigned(month, db) };
  }
  
-@@ -158,19 +258,29 @@ export function validatePlanPatch(body: unknown, db: Db = getDb()): ValidationRe
+@@ -158,19 +265,29 @@ export function validatePlanPatch(body: unknown, db: Db = getDb()): ValidationRe
    return errors.length > 0 ? { ok: false, errors } : { ok: true, value };
  }
  
@@ -238,7 +262,28 @@ index 324eb62..705070b 100644
  }
  
  /** 予定を確定する。 */
-@@ -185,37 +295,69 @@ export type ImportResult = { applied: number; skipped: number; errors: { line: n
+@@ -181,41 +298,100 @@ export function confirmPlan(id: number, userId: string, db: Db = getDb(), now: D
+   return getPlan(id, db);
+ }
+ 
++/** 「2026/1/9」「2026-01-09」を YYYY-MM-DD にそろえる。読めなければ undefined。 */
++export function normalizeReplyDate(value: string): string | undefined {
++  const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(value.normalize("NFKC").trim());
++  if (!m) return undefined;
++  const date = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
++  return isValidDate(date) ? date : undefined;
++}
++
++/** 回答の欄の書き方（OK・可・ＯＫ／NG・不可）をそろえる。空欄は ""、読めなければ undefined。 */
++export function normalizeAnswer(value: string): "OK" | "NG" | "" | undefined {
++  const v = value.normalize("NFKC").trim().toUpperCase();
++  if (v === "") return "";
++  if (v === "OK" || v === "可") return "OK";
++  if (v === "NG" || v === "不可") return "NG";
++  return undefined;
++}
++
+ export type ImportResult = { applied: number; skipped: number; errors: { line: number; message: string }[] };
  
  /**
   * 校正機関からの回答（CSV。1 行目は見出し「管理番号,受入日,回答」）を取り込む。
@@ -285,8 +330,11 @@ index 324eb62..705070b 100644
 +        fail("列が足りません");
 +        continue;
 +      }
-+      const [no, date, answer] = cols;
-+      const inst = db.prepare("SELECT id FROM instruments WHERE management_no = ?").get(no) as { id: number } | undefined;
++      const [no, rawDate, rawAnswer] = cols;
++      const answer = normalizeAnswer(rawAnswer);
++      const inst = db
++        .prepare("SELECT id, last_calibrated_on, interval_months FROM instruments WHERE management_no = ?")
++        .get(no) as { id: number; last_calibrated_on: string; interval_months: number } | undefined;
 +      if (!inst) {
 +        fail(`管理番号 ${no} は台帳にありません`);
 +        continue;
@@ -295,12 +343,13 @@ index 324eb62..705070b 100644
 +        result.skipped++;
 +        continue;
 +      }
-+      if (answer !== "OK" && answer !== "NG") {
-+        fail(`回答「${answer}」は読めません`);
++      if (answer === undefined) {
++        fail(`回答「${rawAnswer}」は読めません`);
 +        continue;
 +      }
-+      if (!isValidDate(date)) {
-+        fail("受入日は YYYY-MM-DD 形式で入れてください");
++      const date = normalizeReplyDate(rawDate);
++      if (!date) {
++        fail(`受入日「${rawDate}」は読めません`);
 +        continue;
 +      }
 +      const plan = db
@@ -308,7 +357,13 @@ index 324eb62..705070b 100644
 +        .get(inst.id) as { id: number; agency_id: number; ship_on: string; status: PlanStatus } | undefined;
 +      if (answer === "OK") {
 +        if (!plan) {
-+          fail("予定がありません");
++          // 機関が先に受入日を決めてきた。その日で確定の予定を作る
++          const month = dueOn({ lastCalibratedOn: inst.last_calibrated_on, intervalMonths: inst.interval_months }).slice(0, 7);
++          db.prepare(
++            `INSERT INTO calibration_plans (instrument_id, agency_id, target_month, ship_on, status, origin, updated_by, updated_at)
++             VALUES (?, 1, ?, ?, 'confirmed', 'agency', ?, ?)`,
++          ).run(inst.id, month, date, userId, now.toISOString());
++          result.applied++;
 +        } else if (plan.status === "confirmed" && plan.ship_on === date) {
 +          result.skipped++;
 +        } else {
@@ -367,3 +422,42 @@ index 9b2e69c..171ff41 100644
 +    `,
 +  },
  ];
+diff --git a/src/lib/instruments.ts b/src/lib/instruments.ts
+index 97538e9..7255578 100644
+--- a/src/lib/instruments.ts
++++ b/src/lib/instruments.ts
+@@ -210,5 +210,9 @@ export function updateInstrument(id: number, changes: Partial<InstrumentInput>,
+     next.note,
+     id,
+   );
++  // 使用停止・廃棄にしたら、校正に出す予定の下書きは取り消す（確定済みは、係が機関に連絡してから直すので残す）
++  if (next.status !== current.status && (next.status === "suspended" || next.status === "disposed")) {
++    db.prepare("UPDATE calibration_plans SET status = 'cancelled' WHERE instrument_id = ? AND status = 'draft'").run(id);
++  }
+   return getInstrument(id, db);
+ }
+diff --git a/src/lib/loans.ts b/src/lib/loans.ts
+index 4d3009e..36ee9fe 100644
+--- a/src/lib/loans.ts
++++ b/src/lib/loans.ts
+@@ -67,7 +67,7 @@ export function validateLoanInput(body: unknown, db: Db = getDb()): ValidationRe
+     : { ok: true, value: { borrowerId: b.borrowerId as string, dueOn: b.dueOn as string } };
+ }
+ 
+-export type LendResult = { ok: true; loan: Loan } | { ok: false; reason: "not_found" | "not_available" };
++export type LendResult = { ok: true; loan: Loan } | { ok: false; reason: "not_found" | "not_available" | "planned" };
+ 
+ /** 使用中の計測器を貸し出す。使用中でなければ貸し出せない。 */
+ export function lendInstrument(instrumentId: number, input: LoanInput, db: Db = getDb(), now: Date = new Date()): LendResult {
+@@ -75,6 +75,11 @@ export function lendInstrument(instrumentId: number, input: LoanInput, db: Db =
+     const instrument = getInstrument(instrumentId, db);
+     if (!instrument) return { ok: false, reason: "not_found" } as const;
+     if (instrument.status !== "in_use") return { ok: false, reason: "not_available" } as const;
++    // 確定した「校正に出す日」をまたぐ貸出は受け付けない（返却予定日が出す日より前ならよい）
++    const planned = db
++      .prepare("SELECT 1 FROM calibration_plans WHERE instrument_id = ? AND status = 'confirmed' AND ship_on <= ? AND ship_on >= ?")
++      .get(instrumentId, input.dueOn, new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10));
++    if (planned) return { ok: false, reason: "planned" } as const;
+     const { lastInsertRowid } = db
+       .prepare("INSERT INTO loans (instrument_id, borrower_id, borrowed_at, due_on) VALUES (?, ?, ?, ?)")
+       .run(instrumentId, input.borrowerId, now.toISOString(), input.dueOn);

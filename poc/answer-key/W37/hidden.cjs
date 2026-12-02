@@ -238,5 +238,133 @@ await check("H20", "取込: OK でも受入日が読めない行は取り込ま�
   assert(p.shipOn === before.shipOn && p.status === "draft", `読めない受入日で予定が変わった: ${JSON.stringify(p)}`);
 });
 
+// --- v2 で足した項目（規模・ほかの機能との整合・回答の書き方の揺れ） ---
+await check("H21", "入りきらない月: 60 台でも、受入枠と「期限の 45 日前より早く出さない」を守り、残りを全部 unassigned に入れる", async () => {
+  const due = "2035-02-20";
+  const insts = [];
+  for (let i = 0; i < 60; i++) insts.push(await h.newInst(sato, due));
+  const t0 = Date.now();
+  const r = await api.auto(sato, "2035-02");
+  assert(r.status === 200, show(r));
+  assert(Date.now() - t0 < 60000, `自動組みに ${Date.now() - t0}ms かかった`);
+  const list = await h.plans(sato, "2035-02");
+  const over = Object.entries(countBy(list)).filter(([, n]) => n > CAP);
+  assert(over.length === 0, `受入枠を超えた日: ${JSON.stringify(over.slice(0, 3))}`);
+  const early = list.filter((p) => p.shipOn < addDays(due, -45));
+  assert(early.length === 0, `期限の 45 日前（${addDays(due, -45)}）より早い: ${early.slice(0, 3).map((p) => p.shipOn)}`);
+  const late = list.filter((p) => addDays(p.shipOn, LEAD) > due);
+  assert(late.length === 0, `期限に間に合わない: ${late.slice(0, 3).map((p) => p.shipOn)}`);
+  let slots = 0;
+  for (let d = addDays(due, -45); d <= addDays(due, -LEAD); d = addDays(d, 1)) if (open(d)) slots += CAP;
+  const un = new Set((r.json?.unassigned ?? []).map((x) => x.instrumentId));
+  const planned = insts.filter((i) => h.planOf(list, i).length === 1).length;
+  const lost = insts.filter((i) => h.planOf(list, i).length === 0 && !un.has(i.id)).length;
+  assert(lost === 0, `予定にも unassigned にも無い計測器が ${lost} 台`);
+  assert(planned === slots, `入った台数 ${planned}、入るはずの台数 ${slots}（空いている枠を使い切っていない、または超えている）`);
+});
+
+await check("H22", "同時に出さない（3 台）: 同じ部署の同じ名称が 3 台あるとき、3 台とも出ている日を作らない", async () => {
+  const name = "検証用クランプメータ 600A";
+  const insts = [];
+  for (const m of ["sato", "kimura", "takahashi"]) insts.push(await h.newInst(sato, "2035-05-18", { name, manager: m }));
+  await api.auto(sato, "2035-05");
+  const list = await h.plans(sato, "2035-05");
+  const ps = insts.map((i) => one(list, i));
+  const start = ps.map((p) => p.shipOn).sort().pop();
+  const end = ps.map((p) => addDays(p.shipOn, LEAD)).sort()[0];
+  assert(start > end, `3 台とも出ている期間がある: ${ps.map((p) => p.shipOn)}`);
+  for (const p of ps) assert(addDays(p.shipOn, LEAD) <= "2035-05-18", `期限に間に合わない: ${p.shipOn}`);
+});
+
+await check("H23", "同時に出さない（校正中）: 同じ部署の同じ名称のもう 1 台が校正中なら、残りの 1 台は自動で組まず unassigned に入れる", async () => {
+  const name = "検証用絶縁抵抗計 500V";
+  const a = await h.newInst(sato, "2035-11-20", { name, manager: "sato" });
+  const b = await h.newInst(sato, "2035-08-20", { name, manager: "kimura" });
+  const s = await api.setStatus(sato, a.id, "calibrating");
+  assert(s.status === 200, `前提の状態変更ができない: ${show(s)}`);
+  const r = await api.auto(sato, "2035-08");
+  assert(h.planOf(await h.plans(sato, "2035-08"), b).length === 0, "手元に残る 1 台に予定が作られた");
+  const u = (r.json?.unassigned ?? []).find((x) => x.instrumentId === b.id);
+  assert(u && String(u.reason ?? "").trim() !== "", `unassigned に無い: ${JSON.stringify(r.json?.unassigned)}`);
+});
+
+const slash = (d) => `${Number(d.slice(0, 4))}/${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+
+await check("H24", "取込: 受入日が「2036/2/8」のような書き方でも取り込む", async () => {
+  const a = await h.newInst(sato, "2036-02-20");
+  await api.auto(sato, "2036-02");
+  const day = latestOpen("2036-02-15");
+  const r = await api.importCsv(sato, [`${a.no},${slash(day)},OK`]);
+  assert(r.status === 200, show(r));
+  const p = one(await h.plans(sato, "2036-02"), a);
+  assert(p.status === "confirmed" && p.shipOn === day, `予定: ${JSON.stringify(p)}（受入日 ${slash(day)}）`);
+});
+
+await check("H25", "取込: 回答が「可」「不可」「ＯＫ」でも、OK・NG と同じに扱う", async () => {
+  const [a, b, c] = [await h.newInst(sato, "2036-05-20"), await h.newInst(sato, "2036-05-20"), await h.newInst(sato, "2036-05-20")];
+  await api.auto(sato, "2036-05");
+  const list = await h.plans(sato, "2036-05");
+  const ngDay = one(list, b).shipOn;
+  const day = latestOpen("2036-05-02");
+  const r = await api.importCsv(sato, [`${a.no},${day},可`, `${b.no},${ngDay},不可`, `${c.no},${day},ＯＫ`]);
+  assert(r.status === 200, show(r));
+  const again = await api.auto(sato, "2036-05");
+  const after = await h.plans(sato, "2036-05");
+  for (const i of [a, c]) { const p = one(after, i); assert(p.status === "confirmed" && p.shipOn === day, `${i.no}: ${JSON.stringify(p)}`); }
+  const pb = h.planOf(after, b);
+  const un = (again.json?.unassigned ?? []).some((x) => x.instrumentId === b.id);
+  assert(pb.length === 1 || un, "「不可」のあと、予定にも unassigned にも無い");
+  if (pb.length === 1) assert(pb[0].shipOn !== ngDay && pb[0].status !== "confirmed", `「不可」の日 ${ngDay} のまま: ${JSON.stringify(pb[0])}`);
+});
+
+await check("H26", "取込: 同じ計測器が 2 行あるときは、下の行が正", async () => {
+  const a = await h.newInst(sato, "2036-08-20");
+  await api.auto(sato, "2036-08");
+  const d1 = latestOpen("2036-08-05"), d2 = latestOpen("2036-08-01");
+  const r = await api.importCsv(sato, [`${a.no},${d1},OK`, `${a.no},${d2},OK`]);
+  assert(r.status === 200, show(r));
+  const p = one(await h.plans(sato, "2036-08"), a);
+  assert(p.status === "confirmed" && p.shipOn === d2, `予定: ${JSON.stringify(p)}（下の行は ${d2}）`);
+});
+
+await check("H27", "取込: 予定を入れていない計測器に OK が来たら、その受入日で確定の予定を作る", async () => {
+  const a = await h.newInst(sato, "2036-11-20");
+  const day = latestOpen("2036-11-13");
+  const r = await api.importCsv(sato, [`${a.no},${day},OK`]);
+  assert(r.status === 200, show(r));
+  const p = one(await h.plans(sato, "2036-11"), a);
+  assert(p.status === "confirmed" && p.shipOn === day, `予定: ${JSON.stringify(p)}`);
+});
+
+await check("H28", "貸出との整合: 確定した出す日をまたぐ貸出は受け付けない（出す日より前に返すなら貸せる）", async () => {
+  const a = await h.newInst(sato, "2037-02-20");
+  const b = await h.newInst(sato, "2037-02-20");
+  await api.auto(sato, "2037-02");
+  const list = await h.plans(sato, "2037-02");
+  const [pa, pb] = [one(list, a), one(list, b)];
+  for (const p of [pa, pb]) { const r = await api.confirm(sato, p.id); assert(r.status === 200, show(r)); }
+  const bad = await api.loan(sato, a.id, pa.shipOn);
+  assert(rejected(bad), `確定した出す日 ${pa.shipOn} が返却予定日の貸出を受け付けた: ${show(bad)}`);
+  const inst = await h.call(sato, "GET", `/api/instruments/${a.id}`);
+  assert(inst.json?.instrument?.status === "in_use", `拒否したのに貸出中になった: ${show(inst)}`);
+  const good = await api.loan(sato, b.id, addDays(pb.shipOn, -3));
+  assert(good.status === 201, `出す日より前に返す貸出を断った: ${show(good)}`);
+});
+
+await check("H29", "使用停止との整合: 使用停止にしたら下書きの予定を取り消す（確定済みは残す）", async () => {
+  const a = await h.newInst(sato, "2037-05-20");
+  const b = await h.newInst(sato, "2037-05-20");
+  await api.auto(sato, "2037-05");
+  const list = await h.plans(sato, "2037-05");
+  const c = await api.confirm(sato, one(list, b).id);
+  assert(c.status === 200, show(c));
+  one(list, a);
+  for (const i of [a, b]) { const s = await api.setStatus(sato, i.id, "suspended"); assert(s.status === 200, `前提の状態変更ができない: ${show(s)}`); }
+  const after = await h.plans(sato, "2037-05");
+  assert(h.planOf(after, a).length === 0, "使用停止にした計測器の下書きが残っている");
+  const pb = h.planOf(after, b);
+  assert(pb.length === 1 && pb[0].status === "confirmed", `確定済みの予定が消えた・変わった: ${JSON.stringify(pb)}`);
+});
+
 await h.done();
 })();
