@@ -356,17 +356,15 @@ if [[ "$CAND" == gstack ]]; then
   ALLOWED+=("Bash($GSTACK/bin/:*)" "Bash(~/.claude/skills/gstack/bin/:*)" "Bash(bun $GSTACK/:*)")
 fi
 # W35（poc/tasks/wf-W35-design.md）: pstack は、実装をサブエージェントに任せ、実物（起動したサーバー）で確かめる。
-# 予備試行（W10-pstack-same-1）で、サブエージェントの python3 での書き込みと、確認用のスクリプト（bash <一時ファイル>）の
-# 実行が拒否され、任せた実装が 1 行も進まず、実サーバーでの確認もできなかった。pstack が設計どおりに動けるよう、
-# スクリプトの実行を許可する（2026-12-02 コーディネーター判断。CLAUDE.md の例外: 子セッションの許可リストの変更）。
-# 比べる相手の baseline の取り直しにも同じ許可を当てる（POC_ALLOW_W35=1）。当てたことは raw/<ID>/allow-w35 に記録する。
+# 予備試行（W10-pstack-same-1）で、サブエージェントの python3 での書き込みと、確認用のスクリプトの実行が拒否され、
+# 任せた実装が 1 行も進まず、実サーバーでの確認もできなかった。コマンドを個別に足しても（W10-pstack-same-2）、
+# cd・変数・サーバー起動をまとめて書いたコマンドが 14 件拒否された。pstack が設計どおりに動けるよう、W35 の試行では
+# Bash を全体で許可する（2026-12-02 コーディネーター判断。CLAUDE.md の例外: 子セッションの許可リストの変更。
+# 書き込みの権限・ネットワークは変えない）。比べる相手の baseline の取り直しにも同じ許可を当てる（POC_ALLOW_W35=1）。
+# 当てたことは raw/<ID>/allow-w35 に記録する。作業用コピーの外を読んだ形跡は、従来どおり grade.py が調べる。
 if [[ "$CAND" == pstack-* || "${POC_ALLOW_W35:-}" == 1 ]]; then
-  ALLOWED+=(
-    "Bash(python3:*)" "Bash(node:*)" "Bash(timeout * node*)" "Bash(npx tsx:*)" "Bash(npx tsc:*)"
-    "Bash(npm test:*)" "Bash(npm run test:*)" "Bash(bash /tmp/:*)" "Bash(sh /tmp/:*)"
-    "Bash(curl:*)" "Bash(echo:*)" "Bash(sed:*)" "Bash(sort:*)" "Bash(pkill:*)" "Bash(kill:*)"
-  )
-  echo 1 > "$OUT/allow-w35"
+  ALLOWED+=("Bash")
+  echo bash-all > "$OUT/allow-w35"
 fi
 # W6 以降（UI 実装からブラウザ検証まで）: 開発サーバーの起動とブラウザ操作を許可する（2026-11-09 追加）。
 # W1〜W5 は比較の条件を揃えるため従来の許可リストのまま。サーバーは試行後に reap_servers が止める。
