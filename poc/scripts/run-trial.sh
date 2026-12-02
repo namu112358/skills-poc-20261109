@@ -296,6 +296,13 @@ case "$CAND" in
     fi
     PLUGINS+=(--plugin-dir "$PLUG/cursor-team-kit")
     ;;
+  # pstack-blast・pstack-interrogate（W35 本試行 B。W20 系の題材でだけ使う）: レビューの段で pstack の Skill を 1 つだけ呼ぶ。
+  # モデルはユーザー指定の割り当て（pstack-tiered と同じ設定）。
+  pstack-blast|pstack-interrogate)
+    copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
+    mkdir -p "$HOME_DIR/.claude/rules"
+    cp "$ROOT/poc/tasks/wf-W35-pstack-models-tiered.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    ;;
   pstack-port-same)
     copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
     if [[ -z "$CONTINUE_FROM" ]]; then
@@ -582,6 +589,10 @@ if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENAR
     baseline-std) STEPS=("$INTRO" "この変更（未コミットの差分。git diff HEAD で見られる）をレビューしてください。道具の指定はありません。" "$WRITE") ;;
     # W24: 道具なし + 疑わしい所を実際に動かして確かめる指示（poc/tasks/wf-W24-design.md）
     baseline-run) STEPS=("$INTRO" "この変更（未コミットの差分。git diff HEAD で見られる）をレビューしてください。道具の指定はありません。疑わしい箇所（境界値・日付や時刻・並び順・状態の共有など）は、読むだけで判断せず、node で関数を呼ぶ小さな再現スクリプト（作業用コピーの外の一時ファイル）を書いて実際に動かし、結果を確かめてから指摘してください。" "$WRITE") ;;
+    # W35 本試行 B: pstack の Skill を 1 つだけ呼ぶ。blast-radius は「変更が何を壊しうるかを、実際に動かして確かめる」、
+    # interrogate は「別のモデルに反対の立場からレビューさせる」
+    pstack-blast) STEPS=("$INTRO" "/pstack:blast-radius この変更（未コミットの差分。git diff HEAD で見られる）が何を壊しうるかを、最初の依頼の PR の説明に照らして調べてください。" "$WRITE") ;;
+    pstack-interrogate) STEPS=("$INTRO" "/pstack:interrogate この変更（未コミットの差分。git diff HEAD で見られる）を、最初の依頼の PR の説明に照らしてレビューしてください。" "$WRITE") ;;
     # W22: 道具の手順を最後まで踏ませる設定
     ce-full) STEPS=("$INTRO" "/ce-code-review base:HEAD depth:full" "$WRITE") ;;
     review-pr-full) STEPS=("$INTRO" "/pr-review-toolkit:review-pr all（対象は未コミットの差分。git diff HEAD で見られる）。コマンドの手順どおり、当てはまる専門のレビューエージェント（code-reviewer・silent-failure-hunter・pr-test-analyzer・comment-analyzer・type-design-analyzer など）を Task ツールで並列に起動し、その結果をまとめてください。専門エージェントを起動せずに自分だけでレビューして済ませないでください。" "$WRITE") ;;
