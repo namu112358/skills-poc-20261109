@@ -177,6 +177,23 @@ U1（UI/UX 系ツールの組み合わせ）は候補が開発ワークフロー
   - 見積もりの単価（米ドル / 100 万トークン。`POC_RATE_IN`・`POC_RATE_OUT`・`POC_RATE_CACHE_READ`・`POC_RATE_CACHE_5M`・`POC_RATE_CACHE_1H`）は、2026-11-09 に claude-sonnet-5-5 の実測（result の costUSD）から求めた値を既定にしている。較正用の 2 回では、見積もりは実額の −13%〜+7% だった。
   - 見積もりは応答が 1 つ終わるごとに更新されるため、1 回の長い応答の途中では止まらない。安全のための打ち切りであり、正式な費用は従来どおり result の `total_cost_usd`。
 
+## W35（pstack）の手順（2026-12-02 追加）
+
+設計は [wf-W35-design.md](wf-W35-design.md)、結果は [results/workflow/W35/report.md](../results/workflow/W35/report.md)。
+
+| 候補 | 手順 | モデル |
+|---|---|---|
+| `pstack-same` | `/pstack:poteto-mode <課題>` | すべての役を親と同じ（Sonnet）。エージェントの定義の `model:` も `inherit` に書き換える |
+| `pstack-tiered` | `/pstack:poteto-mode <課題>` | 実装は Sonnet、判断・比較・レビューは Fable、単純作業は Haiku（`wf-W35-pstack-models-tiered.md`） |
+| `pstack-default` | `/pstack:poteto-mode <課題>` | 配られたまま（ほぼ全役 Opus）。試行はしていない |
+| `pstack-clean` | `<課題>` → `/cursor-team-kit:deslop` → `/pstack:no-comments` | 親と同じ |
+| `pstack-blast`（W20 系の題材） | 依頼 → `/pstack:blast-radius` → 指摘の書き写し | `pstack-tiered` と同じ設定 |
+| `pstack-interrogate`・`pstack-interrogate-same`（W20 系の題材） | 依頼 → `/pstack:interrogate` → 指摘の書き写し | `pstack-tiered` と同じ設定／すべて親と同じ |
+| `pstack-port-same` | `/pstack:poteto-mode <課題>`（移植版） | すべて親と同じ。完走した試行は無い |
+
+- pstack の候補（`pstack-*`）は Bash を全体で許可する。比べる相手の baseline の取り直しにも `POC_ALLOW_W35=1` で同じ許可を当てる。
+- 採点は、エージェントを示す環境変数を外して行う（`env -u AI_AGENT -u CLAUDECODE python3 poc/scripts/grade_<W>.py <試行ID>`）。外さないと、Next.js のビルドが案内で 1 回止まり、ビルド失敗として記録される。
+
 ## 2 本立ての点数（2026-11-09 追加）
 
 各 W の総合点に加えて、同じ記録から「品質」と「効率」の 2 本の点数を並記する（定義は [PLAN.md §4.4](../PLAN.md)）。試行の手順は変わらない。採点後に `python3 poc/scripts/two_axis.py` を実行し、各 W の report の「2 本立ての点数」の節と全 W 横断の `poc/results/workflow/summary.md` を更新する。W4 以降の採点スクリプトは、品質の内訳を `two_axis.py` の `QUALITY` と同じキーで scores.json に書く（違う場合は各試行に `two_axis_quality` を書く）。

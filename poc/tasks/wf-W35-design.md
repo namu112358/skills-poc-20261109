@@ -1,6 +1,7 @@
 # W35 の設計: pstack を、向いていると言われる使い方で試す
 
 - 作成: 2026-12-02（予備試行の前に固定。本試行の本数と上限は、予備試行の結果を見てユーザーが決める）
+- 結果: [poc/results/workflow/W35/report.md](../results/workflow/W35/report.md)（2026-12-02。本試行 A は W10・W15・W14・W19 を実施、W4・W11 は未実施。本試行 B は `interrogate`・`blast-radius`・`deslop`・`no-comments` を実施）
 - 依頼: ユーザー「世間では pstack がとても人気。試し方、使い方が間違っていた可能性もあるので、PoC を検討してほしい」「簡単なタスクには向いていないと言われている。複雑なタスク・難しいタスクに poteto-mode が良いと言われている。一部の Skill だけでも有用なものがあると言われている」。
 - 前提: このリポジトリで pstack を試した記録は無い（W1〜W19 で比べたのは Superpowers・Feature Dev・gstack・Compound Engineering）。W35 は pstack の初めての試行になる。
 
@@ -100,5 +101,6 @@ W10 を `pstack-same`（本人の版）で 1 本、`pstack-port-same`（移植�
 ## 8. 準備
 
 - 済み: `poc/scripts/fetch-plugins.sh` に 2 つの版を固定コミットで追加。`run-trial.sh` に候補 `pstack-same`・`pstack-default`・`pstack-port-same` と入口（`/pstack:poteto-mode <課題>`）を追加。すべての役を親と同じモデルにする設定は `poc/tasks/wf-W35-pstack-models-same.md`（本人の版）と `wf-W35-pstack-port-models-same.md`（移植版）で、試行ごとの専用 HOME に置く（作業用コピーには置かない）。
-- 本試行の前: `poc/tasks/wf-procedures.md` の表に pstack の列を足す。
-- 結果は `poc/results/workflow/W35/` に置き、`summary.md` に反映する。
+- `poc/tasks/wf-procedures.md` に「W35（pstack）の手順」の節を足した。
+- 試行の途中で足した条件: `pstack-clean`（道具なしで実装 → `/deslop` → `/pstack:no-comments`）、`pstack-blast`・`pstack-interrogate`・`pstack-interrogate-same`（W20 系の題材で Skill を 1 つだけ呼ぶ）。許可とモデルの固定の変更は、結果レポートの「判断の記録」に書いた。
+- 結果は `poc/results/workflow/W35/` に置く。ブラインドレビューをしていないので、`summary.md`（100 点換算）には反映していない。
