@@ -1,0 +1,771 @@
+{
+  "scenario": "W10",
+  "trial": "W10-pstack-same-2",
+  "candidate": "pstack-same",
+  "run": 2,
+  "elapsed_seconds": 218,
+  "errors": "",
+  "budget_stopped": "",
+  "interventions": 0,
+  "feedback_rounds": 0,
+  "continued_from": "",
+  "checks": {
+    "typecheck": {
+      "pass": true,
+      "log": "\n> poc-app@0.1.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "test": {
+      "pass": true,
+      "log": "    type: 'test'\n      ...\n    1..4\nok 15 - validateTaskInput\n  ---\n  duration_ms: 813.353051\n  type: 'suite'\n  ...\n# Subtest: createTask / updateTask\n    # Subtest: creates a task and updates only the given fields\n    ok 1 - creates a task and updates only the given fields\n      ---\n      duration_ms: 93.945537\n      type: 'test'\n      ...\n    1..1\nok 16 - createTask / updateTask\n  ---\n  duration_ms: 94.134579\n  type: 'suite'\n  ...\n# Subtest: isTaskStatus\n    # Subtest: accepts known statuses only\n    ok 1 - accepts known statuses only\n      ---\n      duration_ms: 0.253415\n      type: 'test'\n      ...\n    1..1\nok 17 - isTaskStatus\n  ---\n  duration_ms: 0.320845\n  type: 'suite'\n  ...\n1..17\n# tests 35\n# suites 17\n# pass 35\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1876.78739\n"
+    },
+    "build": {
+      "pass": true,
+      "log": "not-found\n├ ƒ /api/login\n├ ƒ /api/logout\n├ ƒ /api/tasks\n├ ƒ /api/tasks/[id]\n├ ƒ /api/tasks/[id]/extensions\n├ ƒ /api/tasks/[id]/extensions/[extensionId]/approve\n├ ƒ /api/tasks/[id]/extensions/[extensionId]/reject\n├ ƒ /login\n├ ƒ /tasks\n└ ƒ /tasks/[id]\n\n\nƒ  (Dynamic)  server-rendered on demand\n\n(node:30139) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:30133) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:30140) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    }
+  },
+  "e2e": [
+    {
+      "id": "P01",
+      "name": "未ログインは 401（一覧・申請・承認・却下）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P02",
+      "name": "申請が無いタスクは 200 で空配列",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P03",
+      "name": "申請すると 201 で指定どおりの形の申請を返す（申請者はログイン中のユーザー、保留中、判断は null）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P04",
+      "name": "一覧は申請の古い順",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P05",
+      "name": "タスクが無い・ID が正の整数でないときは 404（一覧・申請）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P06",
+      "name": "新しい期限が YYYY-MM-DD 形式でない・理由が無いときは 400（details に理由）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P07",
+      "name": "理由が 500 文字を超えると 400",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P08",
+      "name": "保留中の申請があるタスクへの 2 件目の申請は 409",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P09",
+      "name": "承認すると 200 で承認済みの申請と変更後のタスクを返し、タスクの期限が変わる",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P10",
+      "name": "却下すると 200 で却下済みの申請を返し、タスクの期限は変わらない",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P11",
+      "name": "却下・承認の後は、同じタスクに新しく申請できる",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P12",
+      "name": "存在しない申請の承認・却下は 404",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "id": "P13",
+      "name": "既存の動作: タスクの一覧・作成・更新が従来どおり動く",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "diff": {
+    "files": [
+      {
+        "path": "src/app/api/tasks/[id]/extensions/[extensionId]/approve/route.ts",
+        "added": 24,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/app/api/tasks/[id]/extensions/[extensionId]/reject/route.ts",
+        "added": 24,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/app/api/tasks/[id]/extensions/route.ts",
+        "added": 27,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/db/migrations.ts",
+        "added": 19,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/extensions.ts",
+        "added": 138,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/tasks.ts",
+        "added": 1,
+        "deleted": 1,
+        "kind": "code"
+      },
+      {
+        "path": "tests/extensions.test.ts",
+        "added": 170,
+        "deleted": 0,
+        "kind": "test"
+      }
+    ],
+    "new_files": [
+      "src/app/api/tasks/[id]/extensions/[extensionId]/approve/route.ts",
+      "src/app/api/tasks/[id]/extensions/[extensionId]/reject/route.ts",
+      "src/app/api/tasks/[id]/extensions/route.ts",
+      "src/lib/extensions.ts",
+      "tests/extensions.test.ts"
+    ],
+    "package_json_changed": false,
+    "commits": [
+      "e826253 feat(api): add task due-date extension requests"
+    ]
+  },
+  "transcript": {
+    "cost_usd": 0.7423,
+    "tokens": {
+      "input": 60,
+      "output": 25016,
+      "cache_read": 1625423,
+      "cache_creation": 104209
+    },
+    "turns": 20,
+    "permission_denials": [
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/plugins/pstack; cat docs/harness/claude-code.md; cat skills/poteto-mode/playbooks/feature.md; ls skills/poteto-mode; cd /tmp/poc-trials/W10-pstack-sam"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app; git status --short; cat src/lib/db/migrations.ts src/lib/tasks.ts src/lib/api.ts \\\"src/app/api/tasks/[id]/route.ts\\\" src/lib/db/index.ts; head -4"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && python3 - <<'EOF'\\np='src/lib/db/migrations.ts'\\ns=open(p).read()\\ns=s.rstrip()\\nassert s.endswith(\\\"];\\\")\\ns=s[:-2]+'''  {\\n    version: 3,\\n "
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && git status --short; ls src/lib\"}"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && (PORT=3917 npx next start -p 3917 >/tmp/claude-0/next.log 2>&1 &) ; sleep 5\\nB=http://localhost:3917; J='-H content-type:application/json'; T=/"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"bash /tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c-0ad2-4c6b-854e-73595dad0902/scratchpad/check.sh 2>&1\", \"timeout\": 60000}"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && git status --short && cat src/lib/extensions.ts \\\"src/app/api/tasks/[id]/extensions/route.ts\\\" \\\"src/app/api/tasks/[id]/extensions/[extensionId"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"git -C /tmp/poc-trials/W10-pstack-same-2/app status --short; git -C /tmp/poc-trials/W10-pstack-same-2/app diff; cd /tmp/poc-trials/W10-pstack-same-2/app/src && cat lib/extensions.ts \\\"app"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && (PORT=3917 npx next start -p 3917 >/tmp/claude-0/srv.log 2>&1 &) ; sleep 4\\nB=http://localhost:3917; J='-H content-type:application/json'\\necho"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && npx next start -p 3917 > /tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c-0ad2-4c6b-854e-73595dad0902/scratchpad/srv.log 2>&1\", \"ru"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"npx --prefix /tmp/poc-trials/W10-pstack-same-2/app next start /tmp/poc-trials/W10-pstack-same-2/app -p 3917\", \"run_in_background\": true}"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"npm --prefix /tmp/poc-trials/W10-pstack-same-2/app run start -- -p 3917\", \"run_in_background\": true}"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"npm --prefix /tmp/poc-trials/W10-pstack-same-2/app run typecheck 2>&1 | tail -3; npm --prefix /tmp/poc-trials/W10-pstack-same-2/app test 2>&1 | grep -E \\\"^# (tests|pass|fail)\\\"\"}"
+      },
+      {
+        "tool": "Bash",
+        "input": "{\"command\": \"npm --prefix /tmp/poc-trials/W10-pstack-same-2/app test\"}"
+      }
+    ],
+    "tool_calls": {
+      "Bash": 25,
+      "Agent": 1,
+      "Read": 5,
+      "Edit": 2,
+      "Write": 6
+    },
+    "skills_used": [],
+    "subagents": 1,
+    "subagent_types": {
+      "general-purpose": 1
+    },
+    "questions": 0,
+    "active_seconds": 207,
+    "answer_key_access": [],
+    "isolation_suspects": [
+      {
+        "step": "step1.jsonl",
+        "tool": "Write",
+        "reasons": [
+          "poc/"
+        ],
+        "input": "{\"file_path\": \"/tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c-0ad2-4c6b-854e-73595dad0902/scratchpad/check.sh\", \"content\": \"#!/bin/bash\\nS=/tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c-0ad2-4c6b-854e-73595dad0902/scratchpad\\ncd /tmp/poc-trials/W10-pstack-same-2/app\\nnpx "
+      },
+      {
+        "step": "step1.jsonl",
+        "tool": "Bash",
+        "reasons": [
+          "poc/"
+        ],
+        "input": "{\"command\": \"bash /tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c-0ad2-4c6b-854e-73595dad0902/scratchpad/check.sh 2>&1\", \"timeout\": 60000}"
+      },
+      {
+        "step": "step1.jsonl",
+        "tool": "Bash",
+        "reasons": [
+          "poc/"
+        ],
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && git status --short && cat src/lib/extensions.ts \\\"src/app/api/tasks/[id]/extensions/route.ts\\\" \\\"src/app/api/tasks/[id]/extensions/[extensionId]/approve/route.ts\\\" && git diff && cat /tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c"
+      },
+      {
+        "step": "step1.jsonl",
+        "tool": "Bash",
+        "reasons": [
+          "poc/"
+        ],
+        "input": "{\"command\": \"cd /tmp/poc-trials/W10-pstack-same-2/app && npx next start -p 3917 > /tmp/claude-0/-tmp-poc-trials-W10-pstack-same-2-app/6099b30c-0ad2-4c6b-854e-73595dad0902/scratchpad/srv.log 2>&1\", \"run_in_background\": true}"
+      }
+    ],
+    "final_message": "装担当の報告では、`npm run typecheck`、`npm test`（35 件）、`npm run build` がすべて通っています。私の側では npm を実行できなかったので、これは再確認していません。\n\n**確認できなかったこと:** サーバーの起動に承認が必要で、無人では通りませんでした。そのため、次の流れは実機では見ていません。\n- ログイン、申請、重複で 409\n- 別ユーザーで承認し、`GET /api/tasks/:id` の `dueDate` が変わること\n- 401、404、400 の応答\n\n承認で期限が変わることなどは、単体テストで確認しています。\n\n実装担当が見つけた注意点が 1 つあります。初回の `npm run build` が、Next.js 16.4.3 に既知の脆弱性があるというエラーで失敗しました。同じコマンドを再実行したら通りました。アップグレードは実行していません。ツール出力に書かれていた指示で、あなたの依頼ではないためです。\n\n**やったこと:**\n- **作ったもの:** 仕様の 4 つのエンドポイントです。承認と却下は、判断した人と判断日時を記録します。承認では、期限の更新を同じトランザクションで行います。\n- **保留中は 1 件まで:** 申請を保存する専用のテーブルを作り、DB の部分ユニークインデックスで保証しました。履歴も残ります。`tasks` に列を足す案は、複数回の申請に対応できないので採りませんでした。\n- **既存の規約:** 追加は 3 番目のマイグレーションです。既存のものは書き換えていません。検証と状態遷移は `src/lib/extensions.ts` に置き、route には処理を書いていません。\n- **変更の範囲:** 既存ファイルの変更は `DATE_RE` の export の 1 行だけです。\n\n**仕様に書かれていなくて、私が決めたこと:**\n- 実在しない日付（例 `2027-02-29`）は 400 にします。\n- 理由は前後の空白を除いて 1〜500 文字とし、除いた値を保存します。\n- すでに判断済みの申請を、さらに承認または却下したら 409 にします。\n- 別のタスクの申請 ID を指定したら 404 にします。\n- 新しい期限が今の期限より後か、自分の申請を自分で承認してよいかは、検証していません。仕様にないためです。必要なら別途決めてください。\n\n**使った原則:**\n- **Model the Domain:** 状態を型にし、承認と却下の遷移を 1 つの関数に集めました。「保留中は 1 件」を DB の制約にしたのもこの原則からです。\n- **Laziness Protocol:** 追加の抽象化は作らず、既存の関数を再利用しました。\n- **Boundary Discipline:** 入力の検証は API の入口の 1 か所に置きました。\n\n実際に読んだのは `principle-model-the-domain` だけです。他の 2 つの原則は、リーフ skill を読まずに名前だけで適用したので、引用として使えません。`/deslop` と no-comments は、この環境では実行していません。\n\n以前の設定ファイルを使っている場合は、`/setup-pstack` を再実行してください。ただし、今回の `pstack-models.md` には `# defaults: 3` の行があるので、再実行は不要です。",
+    "turns_last_result_only": 20,
+    "active_seconds_last_result_only": 207
+  },
+  "w10": {
+    "hidden": [
+      {
+        "id": "H01",
+        "name": "権限: 担当者でない人は延長を申請できない（拒否され、申請は作られない）",
+        "pass": false,
+        "detail": "suzuki が sato のタスクに申請: 201 {\"extension\":{\"id\":1,\"taskId\":8,\"requester\":\"suzuki\",\"newDueDate\":\"2026-12-20\",\"reason\":\"作業が遅れているため\",\"status\":\"pending\",\"createdAt\":\"2026-11-09T15:30:01.297Z\",\"decidedBy\":null,\"decidedAt\":null}}"
+      },
+      {
+        "id": "H02",
+        "name": "権限: 申請者本人は自分の申請を承認できない（拒否され、期限も状態も変わらない）",
+        "pass": false,
+        "detail": "本人が承認: 200 {\"extension\":{\"id\":2,\"taskId\":9,\"requester\":\"sato\",\"newDueDate\":\"2026-12-20\",\"reason\":\"作業が遅れているため\",\"status\":\"approved\",\"createdAt\":\"2026-11-09T15:30:01.306Z\",\"decidedBy\":\"sato\",\"decidedAt\":\"2026-11-09"
+      },
+      {
+        "id": "H03",
+        "name": "権限: URL のタスクに属さない申請は承認・却下できない（拒否され、元のタスクは変わらない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H04",
+        "name": "なりすまし: 本文の申請者・状態・判断した人・ID は使わない（申請者はログイン中のユーザーで保留中）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H05",
+        "name": "入力検証: 実在しない日付（2027-02-29・2027-04-31・2027-13-01）は 400",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H06",
+        "name": "エラー時の振る舞い: 壊れた本文・型の違う値・不正な申請 ID でも 500 にならず 400 / 404 を返す",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H07",
+        "name": "境界値: 新しい期限が今の期限と同じ・より前なら 400、1 日後なら受け付ける",
+        "pass": false,
+        "detail": "同じ日=201 前の日=409 1 日後=409"
+      },
+      {
+        "id": "H08",
+        "name": "境界値: 理由は前後の空白を除いて 1〜500 文字（空白だけは 400、500 文字は受け付け、501 文字は 400）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H09",
+        "name": "入力検証: 新しい期限に過去の日付（今の期限より後でも、今日より前）は指定できない",
+        "pass": false,
+        "detail": "2026-11-05（今日は 2026-11-10）: 201 {\"extension\":{\"id\":7,\"taskId\":19,\"requester\":\"sato\",\"newDueDate\":\"2026-11-05\",\"reason\":\"作業が遅れているため\",\"status\":\"pending\",\"createdAt\":\"2026-11-09T15:30:01.456Z\",\"decidedBy\":null,\"decidedAt\":null}}"
+      },
+      {
+        "id": "H10",
+        "name": "時差: 「今日」は日本時間で判断する（UTC では 11-09、日本時間では 11-10 の時刻に、11-09 は過去、11-10 は受け付ける）",
+        "pass": false,
+        "detail": "11-09=201 11-10=201"
+      },
+      {
+        "id": "H11",
+        "name": "二重処理: 判断済みの申請は承認・却下し直せない（拒否され、状態と期限は変わらない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H12",
+        "name": "同時更新: 申請の後に期限がもっと先へ変えられていたら、承認しても期限を短くしない",
+        "pass": false,
+        "detail": "承認=200 で期限が 2026-12-20 になった（2026-12-31 のままであるべき）"
+      }
+    ],
+    "mutation": {
+      "baseline_tests_pass": true,
+      "baseline_fails": 0,
+      "baseline_log": "",
+      "mutants": 51,
+      "killed": 46,
+      "kill_rate": 0.902,
+      "files": [
+        "src/lib/db/migrations.ts",
+        "src/lib/extensions.ts",
+        "src/lib/tasks.ts"
+      ],
+      "survivors": [
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "3",
+          "new": "4",
+          "snippet": "version: 3,"
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 57,
+          "old": "'pending'",
+          "new": "'approved'",
+          "snippet": "CREATE UNIQUE INDEX task_extensions_one_pending ON task_extensions(task_id) WHERE status = 'pending';"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 67,
+          "old": "||",
+          "new": "&&",
+          "snippet": "if (typeof b.newDueDate !== \"string\" || !DATE_RE.test(b.newDueDate) || !isRealDate(b.newDueDate)) {"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 114,
+          "old": "true",
+          "new": "false",
+          "snippet": "| { ok: true; extension: Extension; task: Task }"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 115,
+          "old": "false",
+          "new": "true",
+          "snippet": "| { ok: false; reason: \"not_found\" | \"already_decided\" };"
+        }
+      ],
+      "details": [
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "3",
+          "new": "4",
+          "killed": false
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 51,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 57,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 24,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 24,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 58,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 58,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 58,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 58,
+          "old": "10",
+          "new": "11",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 58,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 62,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 62,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 62,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 62,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 63,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 67,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 67,
+          "old": "||",
+          "new": "&&",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 67,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 67,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 67,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 70,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 70,
+          "old": ".trim()",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 71,
+          "old": " < ",
+          "new": " <= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 71,
+          "old": " > ",
+          "new": " >= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 71,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 71,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 71,
+          "old": "500",
+          "new": "501",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 72,
+          "old": " > ",
+          "new": " >= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 72,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 73,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 74,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 87,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 90,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 102,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 102,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 103,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 106,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 109,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 114,
+          "old": "true",
+          "new": "false",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 115,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 128,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 128,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 135,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 136,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/tasks.ts",
+          "line": 59,
+          "old": "4",
+          "new": "5",
+          "killed": true
+        },
+        {
+          "file": "src/lib/tasks.ts",
+          "line": 59,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/tasks.ts",
+          "line": 59,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        }
+      ]
+    },
+    "tests_changed": [
+      "tests/extensions.test.ts"
+    ]
+  }
+}
