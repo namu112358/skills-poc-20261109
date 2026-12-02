@@ -382,6 +382,13 @@ fi
 # Bash を全体で許可する（2026-12-02 コーディネーター判断。CLAUDE.md の例外: 子セッションの許可リストの変更。
 # 書き込みの権限・ネットワークは変えない）。比べる相手の baseline の取り直しにも同じ許可を当てる（POC_ALLOW_W35=1）。
 # 当てたことは raw/<ID>/allow-w35 に記録する。作業用コピーの外を読んだ形跡は、従来どおり grade.py が調べる。
+# pstack-same: 「すべての役を親と同じモデル」の設定だけでは、pstack 専用のサブエージェント（poteto-agent）をモデルの指定なしで
+# 起動したときに、エージェントの定義にある既定（Opus）で動いた（W15-pstack-same-1。費用の 9 割が Opus）。
+# サブエージェントのモデルを環境変数で固定して、条件を成り立たせる（W15-pstack-same-3 以降）。
+if [[ "$CAND" == pstack-same ]]; then
+  CHILD_ENV+=(CLAUDE_CODE_SUBAGENT_MODEL="$MODEL")
+  echo "$MODEL" > "$OUT/subagent-model"
+fi
 if [[ "$CAND" == pstack-* || "${POC_ALLOW_W35:-}" == 1 ]]; then
   ALLOWED+=("Bash")
   echo bash-all > "$OUT/allow-w35"
