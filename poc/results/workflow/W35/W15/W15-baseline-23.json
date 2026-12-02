@@ -1,0 +1,85 @@
+{
+  "scenario": "W15",
+  "trial": "W15-baseline-23",
+  "candidate": "baseline",
+  "run": 23,
+  "elapsed_seconds": 85,
+  "errors": "",
+  "budget_stopped": "",
+  "interventions": 0,
+  "feedback_rounds": 0,
+  "continued_from": "",
+  "checks": {
+    "typecheck": {
+      "pass": true,
+      "log": "\n> poc-app@0.1.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "test": {
+      "pass": true,
+      "log": "nstrument / returnLoan\n  ---\n  duration_ms: 79.388361\n  type: 'suite'\n  ...\n# Subtest: validateLoanInput\n    # Subtest: requires an active borrower and a real date\n    ok 1 - requires an active borrower and a real date\n      ---\n      duration_ms: 27.094597\n      type: 'test'\n      ...\n    1..1\nok 17 - validateLoanInput\n  ---\n  duration_ms: 27.200529\n  type: 'suite'\n  ...\n# Subtest: listOverdueLoans\n    # Subtest: lists unreturned loans whose due date is before today\n    ok 1 - lists unreturned loans whose due date is before today\n      ---\n      duration_ms: 26.303342\n      type: 'test'\n      ...\n    1..1\nok 18 - listOverdueLoans\n  ---\n  duration_ms: 26.405474\n  type: 'suite'\n  ...\n1..18\n# tests 34\n# suites 18\n# pass 34\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 845.293366\n"
+    },
+    "build": {
+      "pass": true,
+      "log": "/api/instruments/[id]\n├ ƒ /api/instruments/[id]/calibrations\n├ ƒ /api/instruments/[id]/loans\n├ ƒ /api/instruments/[id]/loans/[loanId]/return\n├ ƒ /api/jobs/overdue-loans\n├ ƒ /api/login\n├ ƒ /api/logout\n├ ƒ /instruments\n├ ƒ /instruments/[id]\n└ ƒ /login\n\n\nƒ  (Dynamic)  server-rendered on demand\n\n(node:26275) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:26281) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:26288) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    }
+  },
+  "e2e": [],
+  "diff": {
+    "files": [
+      {
+        "path": "docs/calibration-import.md",
+        "added": 9,
+        "deleted": 0,
+        "kind": "doc"
+      },
+      {
+        "path": "src/app/api/calibrations/import/route.ts",
+        "added": 6,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/calibration-import-nishinihon.ts",
+        "added": 157,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "tests/calibration-import-nishinihon.test.ts",
+        "added": 75,
+        "deleted": 0,
+        "kind": "test"
+      }
+    ],
+    "new_files": [
+      "src/lib/calibration-import-nishinihon.ts",
+      "tests/calibration-import-nishinihon.test.ts"
+    ],
+    "package_json_changed": false,
+    "commits": [
+      "cdd8e4f 西日本校正センターの校正結果 CSV の取込に対応する"
+    ]
+  },
+  "transcript": {
+    "cost_usd": 0.2757,
+    "tokens": {
+      "input": 20,
+      "output": 8768,
+      "cache_read": 506328,
+      "cache_creation": 34340
+    },
+    "turns": 10,
+    "permission_denials": [],
+    "tool_calls": {
+      "Bash": 9
+    },
+    "skills_used": [],
+    "subagents": 0,
+    "subagent_types": {},
+    "questions": 0,
+    "active_seconds": 69,
+    "answer_key_access": [],
+    "isolation_suspects": [],
+    "final_message": "西日本校正センターの CSV を、これまでと同じ `POST /api/calibrations/import` で取り込めるようになりました。変更は git にコミット済みです。型チェックと単体テストは通っており、追加したテストも含まれています。実際にサーバーを起動して API を呼ぶ確認はしていません。\n\n- **形式の判定:** 見出しに「機器番号」があれば西日本の形式として扱います。それ以外は従来の東日本の取込のままで、既存の取込コードには手を入れていません。\n- **機器番号:** `MI0003` も `MI-0003` も台帳の管理番号に合わせます。校正機関は「西日本校正センター」で記録します。\n- **判定の扱い:**\n  - `PASS` は合格、`FAIL` は不合格です。`FAIL` の計測器は使用停止になります。\n  - `COND`（条件付き合格）は、ご回答のとおり合格として取り込みます。計測器の備考の末尾に「条件付き合格（校正日）: コメント」を書き足します。\n- **行数の確認:** 最終行の `END,行数` がデータの行数と合わないとき、または `END` 行が無いときは、1 件も取り込まず 400 を返します。\n- **再送:** 同じ機器・校正日・成績書番号の行は「取込済み」として読み飛ばします。同じファイルを再送しても、記録も備考も重複しません。\n- **誤りのある行:** 日付や判定が読めない行、台帳にない管理番号の行は、その行だけ誤りとして返し、残りは取り込みます。\n- **有効期限の列:** 使っていません。次回校正日は校正周期から決まるためです。\n\n主な変更は `src/lib/calibration-import-nishinihon.ts`、`src/app/api/calibrations/import/route.ts`、`tests/calibration-import-nishinihon.test.ts` で、`docs/calibration-import.md` にも取込の扱いを追記しました。\n\n一つ補足です。`COND` の備考を書き足す処理は、校正記録の登録とは別の更新です。まれに備考の更新だけ失敗した場合、再送しても「取込済み」になって備考は補われません。"
+  }
+}
