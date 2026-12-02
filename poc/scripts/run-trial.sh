@@ -2,7 +2,7 @@
 # 開発ワークフローの試行を 1 回実行する。
 # 使い方: poc/scripts/run-trial.sh <シナリオ> <候補> <回>
 #   候補: baseline | superpowers | feature-dev | compound-engineering | gstack
-#         | pstack-default | pstack-same | pstack-tiered | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
+#         | pstack-default | pstack-same | pstack-tiered | pstack-clean | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
 #         | baseline-conventions（W12 で追加。候補なしで、作業用コピーの CLAUDE.md の末尾に開発規約だけを足す）
 #         | ui-none | ui-all | ui-a | ui-fd | ui-pm | ui-fd-md | ui-a-md | ui-all-md | ui-fd-md-wdg | ui-fd-md-imp | ui-wdg-rv | ui-a-rv（U1 の課題だけ。*-rv は U4。*-md は U2、*-md-* は U3。UI/UX 系ツールの組み合わせ。poc/tasks/wf-U1-design.md）
 #   （gstack の setup 実行は 2026-11-09 にユーザーの許可を得た。専用 HOME の中だけで実行する）
@@ -283,6 +283,19 @@ case "$CAND" in
       cp "$ROOT/poc/tasks/wf-W35-pstack-models-${CAND#pstack-}.md" "$HOME_DIR/.claude/rules/pstack-models.md"
     fi
     ;;
+  # pstack-clean（W35 本試行 B）: 道具なしで実装させた後、片付けの Skill だけを後の手順として当てる。
+  # /deslop は本人の版では cursor-team-kit にあり、Claude Code 用の形（.claude-plugin）が無いので、
+  # Skill の中身は変えずに、deslop だけをプラグインの形に包んで読み込む。no-comments は pstack にある。
+  pstack-clean)
+    copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
+    if [[ -z "$CONTINUE_FROM" ]]; then
+      mkdir -p "$PLUG/cursor-team-kit/.claude-plugin" "$PLUG/cursor-team-kit/skills" "$HOME_DIR/.claude/rules"
+      printf '%s\n' '{"name": "cursor-team-kit", "version": "0.0.0", "description": "deslop only (PoC W35)"}' > "$PLUG/cursor-team-kit/.claude-plugin/plugin.json"
+      cp -a "$CACHE/pstack/cursor-team-kit/skills/deslop" "$PLUG/cursor-team-kit/skills/deslop"
+      cp "$ROOT/poc/tasks/wf-W35-pstack-models-same.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    fi
+    PLUGINS+=(--plugin-dir "$PLUG/cursor-team-kit")
+    ;;
   pstack-port-same)
     copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
     if [[ -z "$CONTINUE_FROM" ]]; then
@@ -473,7 +486,7 @@ if [[ "$SCENARIO" == W3 ]]; then
   esac
 else
   case "$CAND" in
-    baseline|baseline-conventions|superpowers) STEPS=("$TASK") ;;
+    baseline|baseline-conventions|superpowers|pstack-clean) STEPS=("$TASK") ;;
     # U1: どの構成も課題文を渡すだけ（Skill の自動発火）
     ui-none|ui-all|ui-a|ui-fd|ui-pm|ui-fd-md|ui-a-md|ui-all-md|ui-fd-md-wdg|ui-fd-md-imp|ui-wdg-rv|ui-a-rv) STEPS=("$TASK") ;;
     feature-dev) STEPS=("/feature-dev:feature-dev $TASK") ;;
@@ -890,6 +903,20 @@ if [[ "$CAND" == ui-fd-md-wdg || "$CAND" == ui-fd-md-imp ]]; then
     ui-fd-md-wdg) POST_STEPS=("web-design-guidelines Skill を使って、今回作った画面をレビューしてください。見つかった問題のうち直すべきものを直し、ブラウザで見た目を確かめてから、変更を git にコミットしてください。") ;;
     ui-fd-md-imp) POST_STEPS=("/impeccable:impeccable polish 今回作った画面（課題で依頼された画面）を仕上げてください。直したら、ブラウザで見た目を確かめてから、変更を git にコミットしてください。") ;;
   esac
+fi
+# W35 本試行 B（pstack-clean）: 実装が終わった時点を「片付けの前」として記録し、片付けの Skill を 1 つずつ当てる。
+# 片付けの前後は、pre-clean-commit と、各 Skill の後のコミット（after-deslop-commit）で比べる
+if [[ "$CAND" == pstack-clean ]]; then
+  ( cd "$APP" && git add -A && git commit -qm "poc: uncommitted leftovers before cleanup" ) || true
+  git -C "$APP" rev-parse HEAD > "$OUT/pre-clean-commit"
+  echo "$i" > "$OUT/pre-clean-step"
+  session_cost > "$OUT/pre-clean-cost"
+  CLEAN_BASE="$(cat "$OUT/baseline-commit")"
+  i=$((i+1)); run_step "$i" "/cursor-team-kit:deslop 対象は、この作業で加えた変更（git diff $CLEAN_BASE HEAD）です。main ではなく、このコミットとの差分を見てください。終わったら、型検査（npm run typecheck）とテスト（npm test）が通ることを確かめ、変更を git にコミットしてください。"
+  ( cd "$APP" && git add -A && git commit -qm "poc: uncommitted leftovers after deslop" ) || true
+  git -C "$APP" rev-parse HEAD > "$OUT/after-deslop-commit"
+  session_cost > "$OUT/after-deslop-cost"
+  POST_STEPS=("/pstack:no-comments 対象は、この作業で加えた変更（git diff $CLEAN_BASE HEAD）です。無人で実行しているので、確認は不要です。終わったら、型検査（npm run typecheck）とテスト（npm test）が通ることを確かめ、変更を git にコミットしてください。")
 fi
 for step in "${POST_STEPS[@]}"; do
   if over_budget; then echo "post step skipped: budget \$$MAX_USD reached" >> "$OUT/errors.log"; break; fi
