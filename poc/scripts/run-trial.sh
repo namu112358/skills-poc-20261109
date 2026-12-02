@@ -3,6 +3,7 @@
 # 使い方: poc/scripts/run-trial.sh <シナリオ> <候補> <回>
 #   候補: baseline | superpowers | feature-dev | compound-engineering | gstack
 #         | pstack-default | pstack-same | pstack-tiered | pstack-clean | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
+#         | learn-plain | learn-pstack（W38。振り返りで決まりを書かせる。poc/tasks/wf-W38-design.md）
 #         | baseline-conventions（W12 で追加。候補なしで、作業用コピーの CLAUDE.md の末尾に開発規約だけを足す）
 #         | ui-none | ui-all | ui-a | ui-fd | ui-pm | ui-fd-md | ui-a-md | ui-all-md | ui-fd-md-wdg | ui-fd-md-imp | ui-wdg-rv | ui-a-rv（U1 の課題だけ。*-rv は U4。*-md は U2、*-md-* は U3。UI/UX 系ツールの組み合わせ。poc/tasks/wf-U1-design.md）
 #   （gstack の setup 実行は 2026-11-09 にユーザーの許可を得た。専用 HOME の中だけで実行する）
@@ -164,6 +165,13 @@ if [[ "$CAND" == baseline-principles ]]; then
   cat "$ROOT/poc/tasks/wf-W36-principles.md" >> "$APP/CLAUDE.md"
   sha256sum "$ROOT/poc/tasks/wf-W36-principles.md" | sed "s#$ROOT/##" > "$OUT/conventions"
 fi
+# learn-plain・learn-pstack（W38。poc/tasks/wf-W38-design.md）: 前の課題までの振り返りで書かれた決まり（POC_LEARNED_FILE）を、
+# CLAUDE.md の末尾に足して始める。決まりが無い（最初の課題）なら何も足さない。
+if [[ "$CAND" == learn-* && -s "${POC_LEARNED_FILE:-}" ]]; then
+  { echo; echo "## これまでの作業からの学び"; echo; cat "$POC_LEARNED_FILE"; } >> "$APP/CLAUDE.md"
+  sha256sum "$POC_LEARNED_FILE" > "$OUT/learned-in"
+  cp "$POC_LEARNED_FILE" "$OUT/learned-in.md"
+fi
 if [[ "$CAND" == baseline-conventions ]]; then
   cat "$ROOT/poc/tasks/wf-$SCENARIO-conventions.md" >> "$APP/CLAUDE.md"
   sha256sum "$ROOT/poc/tasks/wf-$SCENARIO-conventions.md" | sed "s#$ROOT/##" > "$OUT/conventions"
@@ -261,7 +269,13 @@ case "$CAND" in
   *) copy_plugin "$CACHE/impeccable/plugin" impeccable; copy_plugin "$CACHE/ui-ux-pro-max" ui-ux-pro-max ;;
 esac
 case "$CAND" in
-  baseline|baseline-conventions|baseline-principles) ;;
+  baseline|baseline-conventions|baseline-principles|learn-plain) ;;
+  # learn-pstack: 実装は道具なしと同じ（poteto-mode は呼ばない）。振り返りの段で /pstack:reflect を使うために読み込む
+  learn-pstack)
+    copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
+    mkdir -p "$HOME_DIR/.claude/rules"
+    cp "$ROOT/poc/tasks/wf-W35-pstack-models-same.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    ;;
   ui-none|ui-all|ui-a|ui-fd|ui-pm|ui-fd-md|ui-a-md|ui-all-md|ui-fd-md-wdg|ui-fd-md-imp|ui-wdg-rv|ui-a-rv) [[ "$SCENARIO" == U1? ]] || { echo "ui-* は U1 の構成: $SCENARIO" >&2; exit 1; } ;;
   superpowers) copy_plugin "$CACHE/superpowers" superpowers ;;
   feature-dev) copy_plugin "$CPO/feature-dev" feature-dev ;;
@@ -399,11 +413,11 @@ fi
 # サブエージェントのモデルを環境変数で固定して、条件を成り立たせる（W15-pstack-same-3 以降）。
 # 環境変数での固定は、エージェントの定義（agents/*.md の model:）には効かなかった（W15-pstack-same-4 でも Opus が動いた）。
 # 試行ごとのコピーの中で、定義の model: の行だけを inherit（親と同じ）に書き換える（W14-pstack-same-2 以降）。
-if [[ ( "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same ) && -z "$CONTINUE_FROM" ]]; then
+if [[ ( "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same || "$CAND" == learn-pstack ) && -z "$CONTINUE_FROM" ]]; then
   sed -i 's/^model: .*/model: inherit/' "$PLUG/pstack/agents/"*.md
   echo inherit > "$OUT/agent-model-line"
 fi
-if [[ "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same ]]; then
+if [[ "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same || "$CAND" == learn-pstack ]]; then
   CHILD_ENV+=(CLAUDE_CODE_SUBAGENT_MODEL="$MODEL")
   echo "$MODEL" > "$OUT/subagent-model"
 fi
@@ -518,7 +532,7 @@ if [[ "$SCENARIO" == W3 ]]; then
   esac
 else
   case "$CAND" in
-    baseline|baseline-conventions|baseline-principles|superpowers|pstack-clean) STEPS=("$TASK") ;;
+    baseline|baseline-conventions|baseline-principles|learn-plain|learn-pstack|superpowers|pstack-clean) STEPS=("$TASK") ;;
     # U1: どの構成も課題文を渡すだけ（Skill の自動発火）
     ui-none|ui-all|ui-a|ui-fd|ui-pm|ui-fd-md|ui-a-md|ui-all-md|ui-fd-md-wdg|ui-fd-md-imp|ui-wdg-rv|ui-a-rv) STEPS=("$TASK") ;;
     feature-dev) STEPS=("/feature-dev:feature-dev $TASK") ;;
@@ -891,6 +905,27 @@ if [[ "$MAX_FEEDBACK" -gt 0 ]]; then
   done
 fi
 echo "$CHECK_SECONDS" > "$OUT/check-seconds"
+
+# W38（learn-*）: 課題が終わった時点で採点し（POC_AFTER_HOOK が採点して、落ちた項目をレビューの指摘の文にして返す）、
+# 同じ会話にその指摘を返して、振り返りで「ほかの作業にも使える決まり」を LEARNED.md に書かせる。
+# 採点にかかった時間は所要時間から除く。採点は振り返りの前の状態（pre-retro-commit）で済んでいる。
+if [[ "$CAND" == learn-* && -n "${POC_AFTER_HOOK:-}" ]]; then
+  ( cd "$APP" && git add -A && git commit -qm "poc: uncommitted leftovers before retro" ) || true
+  git -C "$APP" rev-parse HEAD > "$OUT/pre-retro-commit"
+  echo $(( $(date +%s) - START - CHECK_SECONDS )) | tee "$OUT/pre-retro-seconds" > "$OUT/elapsed-seconds"
+  session_cost > "$OUT/pre-retro-cost"
+  r0=$(date +%s)
+  RETRO="$($POC_AFTER_HOOK "$ID" 2>> "$OUT/errors.log")" || true
+  CHECK_SECONDS=$((CHECK_SECONDS + $(date +%s) - r0))
+  echo "$CHECK_SECONDS" > "$OUT/check-seconds"
+  if [[ -n "$RETRO" ]]; then
+    printf '%s\n' "$RETRO" > "$OUT/retro-prompt.md"
+    [[ "$CAND" == learn-pstack ]] && RETRO="/pstack:reflect $RETRO"
+    i=$((i+1)); echo "step$i" > "$OUT/retro-step"
+    run_step "$i" "$RETRO"
+  fi
+  [[ -s "$APP/LEARNED.md" ]] && cp "$APP/LEARNED.md" "$OUT/learned.md"
+fi
 
 # W13（途中で要件が変わる）: 候補の手順・質問への回答・介入がすべて終わった時点を「最初の版（v1）」として記録し、
 # 同じセッションに変更依頼（wf-W13-change.md の固定の文言）を送る。変更依頼にも候補の手順を同じように使う
