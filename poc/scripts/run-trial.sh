@@ -158,6 +158,12 @@ if [[ -n "$INJECT" ]]; then
 fi
 # baseline-conventions（W12 で追加した条件）: 候補のプラグインなしで、CLAUDE.md の末尾に開発規約（固定の文言）だけを足す。
 # 規約は初期状態の一部になるので、候補からは差分として見えない。
+# baseline-principles（W36。poc/tasks/wf-W36-design.md）: 候補のプラグインなしで、CLAUDE.md の末尾に 3 つの原則
+#（poc/tasks/wf-W36-principles.md。固定の文言）だけを足す。pstack で効いていたのが道具か考え方かを分けるため。
+if [[ "$CAND" == baseline-principles ]]; then
+  cat "$ROOT/poc/tasks/wf-W36-principles.md" >> "$APP/CLAUDE.md"
+  sha256sum "$ROOT/poc/tasks/wf-W36-principles.md" | sed "s#$ROOT/##" > "$OUT/conventions"
+fi
 if [[ "$CAND" == baseline-conventions ]]; then
   cat "$ROOT/poc/tasks/wf-$SCENARIO-conventions.md" >> "$APP/CLAUDE.md"
   sha256sum "$ROOT/poc/tasks/wf-$SCENARIO-conventions.md" | sed "s#$ROOT/##" > "$OUT/conventions"
@@ -255,7 +261,7 @@ case "$CAND" in
   *) copy_plugin "$CACHE/impeccable/plugin" impeccable; copy_plugin "$CACHE/ui-ux-pro-max" ui-ux-pro-max ;;
 esac
 case "$CAND" in
-  baseline|baseline-conventions) ;;
+  baseline|baseline-conventions|baseline-principles) ;;
   ui-none|ui-all|ui-a|ui-fd|ui-pm|ui-fd-md|ui-a-md|ui-all-md|ui-fd-md-wdg|ui-fd-md-imp|ui-wdg-rv|ui-a-rv) [[ "$SCENARIO" == U1? ]] || { echo "ui-* は U1 の構成: $SCENARIO" >&2; exit 1; } ;;
   superpowers) copy_plugin "$CACHE/superpowers" superpowers ;;
   feature-dev) copy_plugin "$CPO/feature-dev" feature-dev ;;
@@ -512,7 +518,7 @@ if [[ "$SCENARIO" == W3 ]]; then
   esac
 else
   case "$CAND" in
-    baseline|baseline-conventions|superpowers|pstack-clean) STEPS=("$TASK") ;;
+    baseline|baseline-conventions|baseline-principles|superpowers|pstack-clean) STEPS=("$TASK") ;;
     # U1: どの構成も課題文を渡すだけ（Skill の自動発火）
     ui-none|ui-all|ui-a|ui-fd|ui-pm|ui-fd-md|ui-a-md|ui-all-md|ui-fd-md-wdg|ui-fd-md-imp|ui-wdg-rv|ui-a-rv) STEPS=("$TASK") ;;
     feature-dev) STEPS=("/feature-dev:feature-dev $TASK") ;;
