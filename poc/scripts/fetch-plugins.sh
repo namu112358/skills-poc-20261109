@@ -14,6 +14,8 @@ PINS=(
   "impeccable pbakaus/impeccable b7d1a80481e4b126231dc71121bdfa8674fe8282"
   "ui-ux-pro-max nextlevelbuilder/ui-ux-pro-max-skill 4f2dbb67e64969a9a30ab00742f2d55d66ddec2b"
   "ponytail DietrichGebert/ponytail 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846"
+  "pstack cursor/plugins 398a4386fc824cb5e5aa538b156fccc93c73857a"
+  "pstack-port michael-denyer/pstack-claude 3089f16e4616bb159eeae187d94491995273625c"
 )
 
 for pin in "${PINS[@]}"; do

@@ -2,6 +2,7 @@
 # 開発ワークフローの試行を 1 回実行する。
 # 使い方: poc/scripts/run-trial.sh <シナリオ> <候補> <回>
 #   候補: baseline | superpowers | feature-dev | compound-engineering | gstack
+#         | pstack-default | pstack-same | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
 #         | baseline-conventions（W12 で追加。候補なしで、作業用コピーの CLAUDE.md の末尾に開発規約だけを足す）
 #         | ui-none | ui-all | ui-a | ui-fd | ui-pm | ui-fd-md | ui-a-md | ui-all-md | ui-fd-md-wdg | ui-fd-md-imp | ui-wdg-rv | ui-a-rv（U1 の課題だけ。*-rv は U4。*-md は U2、*-md-* は U3。UI/UX 系ツールの組み合わせ。poc/tasks/wf-U1-design.md）
 #   （gstack の setup 実行は 2026-11-09 にユーザーの許可を得た。専用 HOME の中だけで実行する）
@@ -267,6 +268,28 @@ case "$CAND" in
   review-pr-full) copy_plugin "$CPO/pr-review-toolkit" pr-review-toolkit ;;
   sp-review) copy_plugin "$CACHE/superpowers" superpowers ;;
   compound-engineering) copy_plugin "$CACHE/compound-engineering" compound-engineering ;;
+  # W35（poc/tasks/wf-W35-design.md）: pstack。
+  # pstack-default・pstack-same は Lauren Tan 本人の版（cursor/plugins の Claude Code 用の生成物。固定コミット）。
+  #   pstack-default は配られたまま（役ごとに既定のモデル。Opus・Fable を含む）。
+  #   pstack-same は、すべての役を親と同じモデルにする設定を、pstack の案内どおり専用 HOME の
+  #   ~/.claude/rules/pstack-models.md に置く（作業用コピーには置かないので、差分に入らない）。
+  # pstack-port-same は個人が保守する移植版（michael-denyer/pstack-claude）で、同じくすべての役を親と同じモデルにする
+  #（設定は ~/.claude/pstack-models.md に置き、HOME の CLAUDE.md から読み込む。移植版の案内どおり）。
+  pstack-default|pstack-same)
+    copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
+    if [[ "$CAND" == pstack-same && -z "$CONTINUE_FROM" ]]; then
+      mkdir -p "$HOME_DIR/.claude/rules"
+      cp "$ROOT/poc/tasks/wf-W35-pstack-models-same.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    fi
+    ;;
+  pstack-port-same)
+    copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
+    if [[ -z "$CONTINUE_FROM" ]]; then
+      mkdir -p "$HOME_DIR/.claude"
+      cp "$ROOT/poc/tasks/wf-W35-pstack-port-models-same.md" "$HOME_DIR/.claude/pstack-models.md"
+      printf '%s\n' "@pstack-models.md" >> "$HOME_DIR/.claude/CLAUDE.md"
+    fi
+    ;;
   gstack)
     # gstack は marketplace 配布ではないため、試行ごとの専用 HOME の ~/.claude/skills/gstack に固定コミットを置き、
     # setup を実行する（チーム用の自動更新フックなし・plan-tune フックなし）。
@@ -444,6 +467,8 @@ else
     feature-dev) STEPS=("/feature-dev:feature-dev $TASK") ;;
     compound-engineering) STEPS=("/ce-plan $TASK" "/ce-work" "/ce-code-review") ;;
     gstack) STEPS=("$TASK" "/review") ;;
+    # W35: 入口で poteto-mode を必ず呼ぶ（案内まかせにすると、呼ばれないときに道具なしと同じになる）
+    pstack-default|pstack-same|pstack-port-same) STEPS=("/pstack:poteto-mode $TASK") ;;
   esac
   # W12: 質問はメッセージ本文か ask-po で受ける。質問ツールは無人では答えられないので外す（W3 と同じ）
   [[ "$SCENARIO" == W12 ]] && EXTRA=(--disallowedTools AskUserQuestion)

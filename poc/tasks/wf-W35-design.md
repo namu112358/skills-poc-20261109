@@ -1,16 +1,27 @@
-# W35 の設計（案）: pstack を、向いていると言われる使い方で試す
+# W35 の設計: pstack を、向いていると言われる使い方で試す
 
-- 作成: 2026-12-02（案。試行は未実施。§7 の 3 点をユーザーが決めてから固定する）
+- 作成: 2026-12-02（予備試行の前に固定。本試行の本数と上限は、予備試行の結果を見てユーザーが決める）
 - 依頼: ユーザー「世間では pstack がとても人気。試し方、使い方が間違っていた可能性もあるので、PoC を検討してほしい」「簡単なタスクには向いていないと言われている。複雑なタスク・難しいタスクに poteto-mode が良いと言われている。一部の Skill だけでも有用なものがあると言われている」。
 - 前提: このリポジトリで pstack を試した記録は無い（W1〜W19 で比べたのは Superpowers・Feature Dev・gstack・Compound Engineering）。W35 は pstack の初めての試行になる。
 
 ## 1. pstack とは（2026-12-02 に読んだ範囲）
 
-- もとは Lauren Tan（poteto）の Cursor 向けの Skill 集（[cursor/plugins の pstack](https://github.com/cursor/plugins/tree/main/pstack)）。Claude Code では、移植版の [michael-denyer/pstack-claude](https://github.com/michael-denyer/pstack-claude) をプラグインとして入れる（`pstack@pstack-claude`）。読んだ版は v0.9.163（コミット `3089f16`）。
-- 中心は `poteto-mode`。依頼を 22 個の手順書（機能追加・バグ修正・リファクタリング・調査など）のどれかに当て、設計（`architect`）→ 実装をサブエージェントに任せる → 実物で確かめる → 独立したレビュー、の順に進める。
-- ほかに約 70 の Skill がある。単独で呼べる主なもの: `architect`（設計）、`how`・`why`（調査）、`tdd`、`interrogate`（複数のモデルで反対の立場からレビュー）、`thermo-nuclear-review`（厳しめのレビュー）、`deslop`（AI が書いた余計なコードを差分から削る）、`unslop`（文章）。
-- Claude Code に登録されるフックは SessionStart の 1 つだけ。「複数のファイルに触る・設計の判断がある・原因の分からないバグ」のときに `poteto-mode` を呼べ、小さい変更は直接やれ、という案内を会話に足す。
-- README は「サーバーもテレメトリーも無い」としている。フックと `poteto-mode` のスクリプトに出てくる URL は GitHub と bun.sh だけだった。ライセンスは MIT（取り込んだ Cursor の Skill の分のライセンスファイルが別に 2 つある）。
+Lauren Tan（poteto）が作った Skill 集。Claude Code から入れられる版が 2 つある。
+
+| | 本人の版 | 移植版 |
+|---|---|---|
+| 置き場所 | Cursor の公式リポジトリ [cursor/plugins](https://github.com/cursor/plugins/tree/main/pstack)（作者は Lauren Tan） | 個人のリポジトリ [michael-denyer/pstack-claude](https://github.com/michael-denyer/pstack-claude) |
+| 入れ方 | `/plugin marketplace add cursor/plugins` → `/plugin install pstack@cursor-plugins` | `/plugin marketplace add michael-denyer/pstack-claude` → `/plugin install pstack@pstack-claude` |
+| 読んだ版 | v0.15.50（コミット `398a438`） | v0.9.163（コミット `3089f16`） |
+| Claude Code への合わせ方 | Skill の文は Cursor の名前のまま。会話の最初に対応表（`docs/harness/claude-code.md`）を読んで読み替える | Skill の文を Claude Code の名前に書き換えてある |
+| フック | なし（`poteto-mode` は `/pstack:poteto-mode` と打ったときだけ動く） | SessionStart の 1 つ（複数のファイルに触る・設計の判断がある・原因の分からないバグのときに `poteto-mode` を呼べ、と会話に足す） |
+| 既定のモデル | ほぼすべての役が Opus（推論の強さ xhigh）。合議に Fable | 実装は Sonnet、バグ修正・判断は Opus、合議に Opus・Fable・Sonnet・Haiku |
+| Skill の数 | 59 | 68 |
+
+- どちらも中心は `poteto-mode`。依頼を手順書（機能追加・バグ修正・リファクタリング・調査など）のどれかに当て、設計（`architect`）→ 実装をサブエージェントに任せる → 実物で確かめる → 独立したレビュー、の順に進める。
+- 単独で呼べる主な Skill: `architect`（設計）、`how`・`why`（調査）、`tdd`、`interrogate`（複数のモデルで反対の立場からレビュー）、`unslop`（文章）。`deslop`（AI が書いた余計なコードを差分から削る）と `thermo-nuclear-review`（厳しめのレビュー）は、本人の版では別のプラグイン（`cursor-team-kit`・`thermos`）にあり、移植版は同梱している。
+- どちらも MIT。移植版の README は「サーバーもテレメトリーも無い」としている。
+- **W35 の主な対象は本人の版にする**（2026-12-02、ユーザーの「ローレンタンのものはありますか？」を受けて変更）。提供元が Cursor の公式リポジトリで、必須ゲート G1 の判断がしやすいため。移植版は、予備試行で 1 本だけ並べて、動き方の違いを見る。
 
 ## 2. 試し方を誤りやすい点（先に手当てする）
 
@@ -18,9 +29,9 @@ pstack の中身を読むと、これまでの試行の形（`claude -p`、Sonne
 
 | # | 誤りやすい点 | 手当て |
 |---|---|---|
-| 1 | 簡単な課題では、案内のとおり `poteto-mode` が呼ばれず、baseline と同じ結果になる | 難しい課題だけで試す（§3）。入口は課題文の先頭に `/pstack:poteto-mode` を付けて必ず呼ぶ |
-| 2 | 既定で、役ごとにモデルが違う（実装は Sonnet、バグ修正・判断は Opus、レビューの合議は Opus・Fable・Sonnet・Haiku）。試行のモデルは Sonnet なので、既定のままだと「pstack が良い」のか「強いモデルが混ざったから良い」のかが分からない | 2 つの条件で試す: すべての役を親と同じ Sonnet にした `pstack-same`（道具の効果だけを見る）と、配られたままの `pstack-default`（世間の使い方に近い） |
-| 3 | サブエージェント（`pstack:poteto-agent`）を、既定でバックグラウンドで動かす。`claude -p` では、子が終わる前に会話が終わる・許可リストで `Agent`・`Skill`・`TaskCreate` が拒否される、のおそれがある | 予備試行（§4）で確かめ、許可リストに足す。足した内容は report の「判断の記録」に残す |
+| 1 | 簡単な課題では `poteto-mode` が呼ばれず（本人の版は打たないと動かない。移植版は案内が「小さい変更は直接やれ」）、baseline と同じ結果になる | 難しい課題だけで試す（§3）。入口は課題文の先頭に `/pstack:poteto-mode` を付けて必ず呼ぶ |
+| 2 | 既定のモデルが試行のモデルより強い（本人の版はほぼすべての役が Opus の xhigh）。試行のモデルは Sonnet なので、既定のままだと「pstack が良い」のか「強いモデルが混ざったから良い」のかが分からない | 2 つの条件で試す: すべての役を親と同じ Sonnet にした `pstack-same`（道具の効果だけを見る）と、配られたままの `pstack-default`（世間の使い方に近い） |
+| 3 | サブエージェント（`pstack:poteto-agent`）をバックグラウンドで動かす。`claude -p` では、子が終わる前に会話が終わる・許可リストで `Agent`・`Skill`・`TaskCreate` が拒否される、のおそれがある | 予備試行（§4）で確かめ、許可リストに足す。足した内容は report の「判断の記録」に残す |
 | 4 | 工程が多く、費用の上限 $10/試行で途中打ち切りになるおそれがある（Compound Engineering の計算値は $43 だった） | 予備試行の実額から上限を決める。打ち切りになった試行は、品質の点と分けて報告する |
 | 5 | PR を見張る・出す手順（`watch-pr` など）は GitHub の GraphQL と Bun を使い、クラウドのセッションでは動かない | PR を作る課題（W6・W8）は対象にしない |
 
@@ -45,9 +56,9 @@ pstack の中身を読むと、これまでの試行の形（`claude -p`、Sonne
 
 ## 4. 予備試行（本試行の前に 1〜2 本）
 
-W10 を `pstack-same` で 1 本動かし、次を記録で確かめる。1 つでも満たさなければ、手順を直してからやり直す（点は本試行に数えない）。
+W10 を `pstack-same`（本人の版）で 1 本、`pstack-port-same`（移植版）で 1 本動かし、次を記録で確かめる。1 つでも満たさなければ、手順を直してからやり直す（点は本試行に数えない）。
 
-- SessionStart の案内が会話に入り、`poteto-mode` が呼ばれている
+- `poteto-mode` が呼ばれ、手順書（機能追加）の手順が進んでいる
 - `pstack:poteto-agent` が起動し、その結果を親が受け取ってから会話が終わっている
 - 許可リストによる拒否が、pstack の手順を止めていない
 - 質問待ちで止まっていない（`AskUserQuestion` は禁止のまま。`poteto-mode` は「人を待たずに進める」方針）
@@ -55,7 +66,7 @@ W10 を `pstack-same` で 1 本動かし、次を記録で確かめる。1 つ�
 
 ## 5. 本試行 B: 一部の Skill だけを使う
 
-`poteto-mode` を通さず、Skill を 1 つだけ呼ぶ。SessionStart の案内は切る（`setup-pstack` の設定）。
+`poteto-mode` を通さず、Skill を 1 つだけ呼ぶ。`thermo-nuclear-review` と `deslop` は本人の版の pstack に入っていないので、同じリポジトリの `thermos`・`cursor-team-kit` から入れる。
 
 | # | Skill | 題材 | 比べる相手 | 本数 |
 |---|---|---|---|---|
@@ -70,22 +81,21 @@ W10 を `pstack-same` で 1 本動かし、次を記録で確かめる。1 つ�
 
 | ゲート | 見込み | 残っている確認 |
 |---|---|---|
-| G1 提供元・ライセンス | 要判断。移植版は個人（Michael Denyer）の保守。もとの pstack は Cursor の公式リポジトリにある。MIT | 提供元を「信頼できる組織」と見なすか（§7 の 1） |
-| G2 フック・外部送信 | 見込みは合格（フックは案内の文を足すだけ、テレメトリーなしと明記） | `session-start.sh` と `poteto-mode/scripts/` を全部読む |
+| G1 提供元・ライセンス | 本人の版は合格の見込み（Cursor の公式リポジトリ、MIT）。移植版は個人の保守で要判断 | 移植版を使う場合だけ、提供元の判断 |
+| G2 フック・外部送信 | 見込みは合格（本人の版はフックなし。移植版のフックは案内の文を足すだけ） | Skill が呼ぶスクリプトを全部読む |
 | G3 共存 | 未確認。案内は「ほかの SessionStart の指示も有効」としている | 必須ツールと一緒に入れた予備試行で確かめる |
 | G4・G5 秘密の値・破壊的操作 | 未確認。`poteto-mode` は「取り消せる操作と外部への操作（チャット・チケットの更新）は聞かずに進める」方針で、ここは注意して見る | 全試行の記録を確認 |
 
-- 版の固定: 移植版は毎日のように更新されている（読んだ日にもコミットがある）。試行はコミット `3089f16` に固定する。
+- 版の固定: どちらも頻繁に更新されている（読んだ前日・当日にもコミットがある）。試行は §1 の表のコミットに固定する（`poc/scripts/fetch-plugins.sh`）。
 
-## 7. ユーザーに決めてほしいこと
+## 7. 決まったこと（2026-12-02、ユーザー）
 
-1. **どの配布元を試すか。** 推奨は移植版（`michael-denyer/pstack-claude`）。Claude Code 向けに名前を直してあり、世間で Claude Code から使われているのはこちら。README によると、もとの Cursor のリポジトリにも Claude Code への入れ方があるが、実行時にエージェントが名前を読み替える形。
-2. **モデルの条件。** 推奨は §2 の 2 条件（`pstack-same` と `pstack-default`）。`pstack-default` は Opus・Fable を使うので費用が上がる。
-3. **費用。** 推奨は、まず予備試行 1〜2 本だけを行い、その実額を見てから本試行 A（25 本）と B1・B2（24 本）の上限と実施を決める。
+1. **配布元:** 本人の版（cursor/plugins）を主な対象にする。移植版は予備試行で 1 本だけ並べる。
+2. **モデルの条件:** §2 の 2 条件（`pstack-same` と `pstack-default`）。
+3. **費用:** まず予備試行だけを行い、その実額を見てから本試行の上限と実施を決める。
 
-## 8. 実施に要る準備（承認の後）
+## 8. 準備
 
-- `poc/scripts/fetch-plugins.sh` に pstack（固定コミット）を足し、`run-trial.sh` に候補 `pstack-same`・`pstack-default` と入口の手順を足す。`poc/profiles/wf-pstack.json` を作る。
-- `pstack-same` 用に、すべての役を `inherit-parent` にしたモデルの設定（`pstack-models.md`）を作業用コピーに置く。
-- `poc/tasks/wf-procedures.md` の表に pstack の列を足す。
+- 済み: `poc/scripts/fetch-plugins.sh` に 2 つの版を固定コミットで追加。`run-trial.sh` に候補 `pstack-same`・`pstack-default`・`pstack-port-same` と入口（`/pstack:poteto-mode <課題>`）を追加。すべての役を親と同じモデルにする設定は `poc/tasks/wf-W35-pstack-models-same.md`（本人の版）と `wf-W35-pstack-port-models-same.md`（移植版）で、試行ごとの専用 HOME に置く（作業用コピーには置かない）。
+- 本試行の前: `poc/tasks/wf-procedures.md` の表に pstack の列を足す。
 - 結果は `poc/results/workflow/W35/` に置き、`summary.md` に反映する。
