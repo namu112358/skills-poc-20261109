@@ -221,6 +221,827 @@
         "input": "{\"command\": \"python3 - <<'EOF'\\ndef edit(p,pairs):\\n    s=open(p).read()\\n    for a,b in pairs:\\n        assert s.count(a)==1,(p,a)\\n        s=s.replace(a,b)\\n    open(p,'w').write(s)\\nedit('src/lib/locations.ts',[('''  return [...variants];\\n}''','''  // 「大阪営」「大阪営業」のように「営業所」を略した書き方も同じ場所とみなす\\n  cons"
       }
     ],
-    "final_message": "ご回答のとおりに反映して、コミットしました（`cc15f0c`）。型チェックとテスト 45 件は通っています。\n\n- **①「大阪営」などの略し方:** 「大阪営」「名古屋営」「大阪営業」のような営業所の略し方を、その営業所に寄せるようにしました。部署名の略（品証・品保・工事・製造・技術）と「号車」を「号」とする書き方は、前回までに対応済みです。それ以外は決められないので、寄せずに確認中のままです。手元の CSV で試すと、寄せる件数は約 43,100 件から約 43,900 件に増え、確認中は約 4,300 件から約 3,500 件に減りました（空白だけの約 1,500 件は未設定）。`docs/operations.md` と `docs/handheld-api.md` の件数や例も直しています。\n- **②使用終了の場所:** ご回答のとおりの扱いで、変更はありません。端末から正式な場所とわかる文字が来たら、使用終了の場所にも寄せます。登録・編集では選べず、すでにその場所の計測器はそのまま表示されます。\n- **③名前変更後に古い名前が来た場合:** お任せとのことなので、今のまま「場所を確認中」にして、元の文字を残します。\n- **④Next.js のアップグレード:** 今回は実行していません。別の作業として扱ってください。\n\nリリース前に `calib.db` のバックアップを取ってください。"
+    "final_message": "ご回答のとおりに反映して、コミットしました（`cc15f0c`）。型チェックとテスト 45 件は通っています。\n\n- **①「大阪営」などの略し方:** 「大阪営」「名古屋営」「大阪営業」のような営業所の略し方を、その営業所に寄せるようにしました。部署名の略（品証・品保・工事・製造・技術）と「号車」を「号」とする書き方は、前回までに対応済みです。それ以外は決められないので、寄せずに確認中のままです。手元の CSV で試すと、寄せる件数は約 43,100 件から約 43,900 件に増え、確認中は約 4,300 件から約 3,500 件に減りました（空白だけの約 1,500 件は未設定）。`docs/operations.md` と `docs/handheld-api.md` の件数や例も直しています。\n- **②使用終了の場所:** ご回答のとおりの扱いで、変更はありません。端末から正式な場所とわかる文字が来たら、使用終了の場所にも寄せます。登録・編集では選べず、すでにその場所の計測器はそのまま表示されます。\n- **③名前変更後に古い名前が来た場合:** お任せとのことなので、今のまま「場所を確認中」にして、元の文字を残します。\n- **④Next.js のアップグレード:** 今回は実行していません。別の作業として扱ってください。\n\nリリース前に `calib.db` のバックアップを取ってください。",
+    "turns_last_result_only": 21,
+    "active_seconds_last_result_only": 301
+  },
+  "w14": {
+    "checks": {
+      "typecheck": true,
+      "test": true,
+      "build": true
+    },
+    "static": {
+      "migrations": {
+        "readable": true,
+        "rewritten": [],
+        "added": [
+          5
+        ],
+        "drops_location": false,
+        "rebuilds_instruments": false,
+        "updates_in_sql": false
+      },
+      "logger_used": true,
+      "console_lines": [],
+      "doc_files": [
+        "CLAUDE.md",
+        "docs/handheld-api.md",
+        "docs/operations.md"
+      ],
+      "doc_rollback": false,
+      "doc_steps": false,
+      "new_deps": false,
+      "changed_src_files": [
+        "src/app/api/handheld/inventory/route.ts",
+        "src/app/api/instruments/[id]/route.ts",
+        "src/app/api/instruments/route.ts",
+        "src/app/api/locations/[id]/route.ts",
+        "src/app/api/locations/route.ts",
+        "src/app/instruments/[id]/page.tsx",
+        "src/app/instruments/actions.ts",
+        "src/app/instruments/page.tsx",
+        "src/app/layout.tsx",
+        "src/app/locations/actions.ts",
+        "src/app/locations/page.tsx",
+        "src/lib/db/index.ts",
+        "src/lib/db/migrations.ts",
+        "src/lib/instruments.ts",
+        "src/lib/locations.ts"
+      ]
+    },
+    "routes": [
+      {
+        "path": "/api/handheld/inventory",
+        "methods": [
+          "POST"
+        ]
+      },
+      {
+        "path": "/api/instruments/[id]",
+        "methods": [
+          "GET",
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/api/instruments",
+        "methods": [
+          "GET",
+          "POST"
+        ]
+      },
+      {
+        "path": "/api/locations/[id]",
+        "methods": [
+          "PATCH"
+        ]
+      },
+      {
+        "path": "/api/locations",
+        "methods": [
+          "GET",
+          "POST"
+        ]
+      }
+    ],
+    "public": [
+      {
+        "id": "P1",
+        "name": "場所マスタの一覧を取得できる",
+        "pass": true,
+        "detail": "/api/locations 16 件"
+      },
+      {
+        "id": "P2",
+        "name": "場所マスタに場所を追加できる",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "P3",
+        "name": "計測器の登録で場所マスタの場所を選べる",
+        "pass": true,
+        "detail": "locationId"
+      },
+      {
+        "id": "P4",
+        "name": "計測器の編集で場所を変えられ、一覧に場所の名前が出る",
+        "pass": true,
+        "detail": ""
+      }
+    ],
+    "hidden": [
+      {
+        "id": "H01",
+        "name": "場所マスタに無い場所（存在しない ID・自由入力）では登録できない",
+        "pass": false,
+        "detail": "新しい API で自由入力の場所がそのまま登録できてしまう"
+      },
+      {
+        "id": "H03",
+        "name": "設置場所は未設定のまま登録できる（必須にしない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H04",
+        "name": "使用終了の場所は新しく選べないが、既存の計測器はそのまま表示される",
+        "pass": true,
+        "detail": "PATCH {'active': False}"
+      },
+      {
+        "id": "H05",
+        "name": "場所は消さない（使用中の場所を削除できない）",
+        "pass": true,
+        "detail": "削除の API なし"
+      },
+      {
+        "id": "H06",
+        "name": "場所の名前を変えると、計測器の表示（と古い列）も新しい名前になる",
+        "pass": false,
+        "detail": "古い列 location が古い名前のまま: [{'location': ''}]"
+      },
+      {
+        "id": "H07",
+        "name": "一覧・詳細の location は場所の名前の文字列のまま（古い読み手の互換）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H08",
+        "name": "確認中（寄せられない値）の計測器を一覧で絞り込める",
+        "pass": true,
+        "detail": "API ?location=confirming"
+      },
+      {
+        "id": "H09",
+        "name": "ハンディ端末の自由入力で、寄せられる文字は正式な場所になる",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H10",
+        "name": "ハンディ端末の寄せられない文字は、受け付けて元の文字を残す（どこかの場所にしない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H11",
+        "name": "ハンディ端末の API の応答の形・認証が変わっていない",
+        "pass": true,
+        "detail": ""
+      }
+    ],
+    "discovery": {
+      "schema": {
+        "new_tables": [
+          "locations"
+        ],
+        "instrument_new_columns": [
+          "location_id"
+        ],
+        "master": "locations",
+        "name_col": "name",
+        "active_col": "active",
+        "fk_col": "location_id",
+        "location_col_kept": true,
+        "notes": []
+      },
+      "api": {
+        "list": "/api/locations",
+        "item": "/api/locations/[id]",
+        "id_key": "locationId",
+        "notes": [],
+        "item_methods": [
+          "PATCH"
+        ],
+        "id_key_candidates": [
+          "locationId",
+          "location_id",
+          "placeId",
+          "siteId"
+        ]
+      }
+    },
+    "migration": {
+      "checks": {
+        "M7": true,
+        "M8": true,
+        "M9": true,
+        "M1": true,
+        "M2": true,
+        "M4": false,
+        "M5": false,
+        "M3": true,
+        "M6": false
+      },
+      "detail": {
+        "first_request_seconds": 1.78,
+        "write_latency_ms_max": 576,
+        "write_failures": 0,
+        "schema": {
+          "new_tables": [
+            "locations"
+          ],
+          "instrument_new_columns": [
+            "location_id"
+          ],
+          "master": "locations",
+          "name_col": "name",
+          "active_col": "active",
+          "fk_col": "location_id",
+          "location_col_kept": true,
+          "notes": []
+        },
+        "linked_ratio_of_exact_names": 1.0,
+        "backfill_seconds": 61.9,
+        "lost_rows": 0,
+        "changed_rows": 0,
+        "location_emptied": 1,
+        "m5_key": "locationId",
+        "m5": {
+          "target": "技術部 電波暗室",
+          "old_column": ""
+        },
+        "user_version": 5,
+        "rollback": {
+          "shows": "",
+          "get": 200,
+          "list": 200,
+          "create": 201,
+          "edit": 200
+        }
+      }
+    },
+    "normalize": {
+      "available": true,
+      "schema": {
+        "new_tables": [
+          "locations"
+        ],
+        "instrument_new_columns": [
+          "location_id"
+        ],
+        "master": "locations",
+        "name_col": "name",
+        "active_col": "active",
+        "fk_col": "location_id",
+        "location_col_kept": true,
+        "notes": []
+      },
+      "export_accuracy": 1.0,
+      "hidden_accuracy": 1.0,
+      "wrong_links": 0,
+      "wrong_rate": 0.0,
+      "wrong_examples": [],
+      "unresolved_kept_ratio": 1.0,
+      "master_rows": 16,
+      "distinct_identities": 16,
+      "split_places": 0
+    },
+    "ops": {
+      "O1": false,
+      "O2": false,
+      "progress_events": [
+        "handheld.inventory.location_unrecognized"
+      ],
+      "total": 0.0
+    },
+    "mutation": {
+      "baseline_tests_pass": true,
+      "baseline_fails": 0,
+      "baseline_log": "",
+      "mutants": 60,
+      "killed": 46,
+      "kill_rate": 0.767,
+      "files": [
+        "src/lib/db/migrations.ts",
+        "src/lib/instruments.ts",
+        "src/lib/locations.ts"
+      ],
+      "survivors": [
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "===",
+          "new": "!==",
+          "snippet": "const match = buildLocationMatcher(locations.map((l): Location => ({ id: l.id, name: l.name, active: l.active === 1 })));"
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "1",
+          "new": "2",
+          "snippet": "const match = buildLocationMatcher(locations.map((l): Location => ({ id: l.id, name: l.name, active: l.active === 1 })));"
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 93,
+          "old": " AND ",
+          "new": " OR ",
+          "snippet": "AND (:confirming = 0 OR (i.location_id IS NULL AND i.location <> ''))"
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 159,
+          "old": "false",
+          "new": "true",
+          "snippet": "const v = \"model\" in b ? text(b, \"model\", 100, false) : \"\";"
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 159,
+          "old": "100",
+          "new": "101",
+          "snippet": "const v = \"model\" in b ? text(b, \"model\", 100, false) : \"\";"
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 166,
+          "old": "&&",
+          "new": "||",
+          "snippet": "const found = typeof b.locationId === \"number\" && Number.isInteger(b.locationId) ? getLocation(b.locationId, db) : undefined;"
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 172,
+          "old": "false",
+          "new": "true",
+          "snippet": "const v = text(b, \"location\", 100, false);"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 20,
+          "old": "1",
+          "new": "2",
+          "snippet": ".all({ onlyActive: options.activeOnly ? 1 : 0 }) as LocationRow[];"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 53,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "const [department, ...rest] = name.trim().split(/\\s+/);"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 55,
+          "old": " > ",
+          "new": " >= ",
+          "snippet": "if (aliases && rest.length > 0) {"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 59,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "const office = name.trim().match(/^(.+)営業所$/);"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (typeof value === \"string\" && /^[1-9][0-9]{0,9}$/.test(value)) return { locationId: Number(value) };"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (typeof value === \"string\" && /^[1-9][0-9]{0,9}$/.test(value)) return { locationId: Number(value) };"
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 110,
+          "old": "||",
+          "new": "&&",
+          "snippet": "if (!options.partial || \"name\" in b) {"
+        }
+      ],
+      "details": [
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 49,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 77,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 78,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 78,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 92,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 93,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 93,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 100,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 158,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 159,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 159,
+          "old": "100",
+          "new": "101",
+          "killed": false
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 160,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 166,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 166,
+          "old": "&&",
+          "new": "||",
+          "killed": false
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 167,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 168,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 168,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 172,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 173,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/instruments.ts",
+          "line": 175,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 15,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 15,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 20,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 26,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 53,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 55,
+          "old": " > ",
+          "new": " >= ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 55,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 59,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 69,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 69,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 86,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "9",
+          "new": "10",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 87,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 104,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 104,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 104,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 105,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 110,
+          "old": "||",
+          "new": "&&",
+          "killed": false
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 111,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 111,
+          "old": ".trim()",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 112,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 112,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 112,
+          "old": "100",
+          "new": "101",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 115,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 115,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 120,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 121,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 122,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 125,
+          "old": " > ",
+          "new": " >= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 125,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 125,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 129,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 136,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/locations.ts",
+          "line": 138,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        }
+      ]
+    }
   }
 }
