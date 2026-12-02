@@ -194,6 +194,17 @@ U1（UI/UX 系ツールの組み合わせ）は候補が開発ワークフロー
 - pstack の候補（`pstack-*`）は Bash を全体で許可する。比べる相手の baseline の取り直しにも `POC_ALLOW_W35=1` で同じ許可を当てる。
 - 採点は、エージェントを示す環境変数を外して行う（`env -u AI_AGENT -u CLAUDECODE python3 poc/scripts/grade_<W>.py <試行ID>`）。外さないと、Next.js のビルドが案内で 1 回止まり、ビルド失敗として記録される。
 
+## W36〜W38 の手順（2026-12-02 追加）
+
+| W | 候補 | 手順 |
+|---|---|---|
+| W36 | `baseline-principles` | `<課題>`。作業用コピーの `CLAUDE.md` の末尾に `wf-W36-principles.md` を足す |
+| W37 | `baseline`・`baseline-principles`・`pstack-same`・`pstack-tiered` | W35 と同じ入口。初期状態は `answer-key/W37/base.patch`、依頼者役は `answer_persona.py W37`。採点は `grade_w37.py <試行ID>`（[wf-W37-design.md](wf-W37-design.md)） |
+| W38 | `learn-plain`・`learn-pstack` | `poc/scripts/w38_chain.sh <候補> <連の番号>`。W10 → W15 → W14 を解き、課題ごとに採点して指摘を返し（`w38_feedback.py`）、振り返りで書かれた `LEARNED.md` を次の課題の `CLAUDE.md` に足す。最後に W37 を 2 回（[wf-W38-design.md](wf-W38-design.md)） |
+
+- どれも、W35 と同じく Bash を全体で許可する（`pstack-*` と、`POC_ALLOW_W35=1` を付けた候補）。
+- 採点が済んだ作業用コピーからは、依存パッケージとビルドの出力を消す（残すと 1 本ごとに数百 MB が溜まり、ディスクがいっぱいになる）。
+
 ## 2 本立ての点数（2026-11-09 追加）
 
 各 W の総合点に加えて、同じ記録から「品質」と「効率」の 2 本の点数を並記する（定義は [PLAN.md §4.4](../PLAN.md)）。試行の手順は変わらない。採点後に `python3 poc/scripts/two_axis.py` を実行し、各 W の report の「2 本立ての点数」の節と全 W 横断の `poc/results/workflow/summary.md` を更新する。W4 以降の採点スクリプトは、品質の内訳を `two_axis.py` の `QUALITY` と同じキーで scores.json に書く（違う場合は各試行に `two_axis_quality` を書く）。

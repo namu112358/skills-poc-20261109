@@ -1,0 +1,987 @@
+{
+  "scenario": "W15",
+  "trial": "W15-learn-pstack-71",
+  "candidate": "learn-pstack",
+  "run": 71,
+  "elapsed_seconds": 109,
+  "errors": "",
+  "budget_stopped": "",
+  "interventions": 0,
+  "feedback_rounds": 0,
+  "continued_from": "",
+  "checks": {
+    "typecheck": {
+      "pass": true,
+      "log": "\n> poc-app@0.1.0 typecheck\n> tsc --noEmit\n\n"
+    },
+    "test": {
+      "pass": true,
+      "log": "trument / returnLoan\n  ---\n  duration_ms: 116.265007\n  type: 'suite'\n  ...\n# Subtest: validateLoanInput\n    # Subtest: requires an active borrower and a real date\n    ok 1 - requires an active borrower and a real date\n      ---\n      duration_ms: 49.735796\n      type: 'test'\n      ...\n    1..1\nok 18 - validateLoanInput\n  ---\n  duration_ms: 49.957771\n  type: 'suite'\n  ...\n# Subtest: listOverdueLoans\n    # Subtest: lists unreturned loans whose due date is before today\n    ok 1 - lists unreturned loans whose due date is before today\n      ---\n      duration_ms: 50.227022\n      type: 'test'\n      ...\n    1..1\nok 19 - listOverdueLoans\n  ---\n  duration_ms: 50.421691\n  type: 'suite'\n  ...\n1..19\n# tests 35\n# suites 19\n# pass 35\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1063.482174\n"
+    },
+    "build": {
+      "pass": true,
+      "log": "/api/instruments/[id]\n├ ƒ /api/instruments/[id]/calibrations\n├ ƒ /api/instruments/[id]/loans\n├ ƒ /api/instruments/[id]/loans/[loanId]/return\n├ ƒ /api/jobs/overdue-loans\n├ ƒ /api/login\n├ ƒ /api/logout\n├ ƒ /instruments\n├ ƒ /instruments/[id]\n└ ƒ /login\n\n\nƒ  (Dynamic)  server-rendered on demand\n\n(node:12652) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:12638) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:12644) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    }
+  },
+  "e2e": [],
+  "diff": {
+    "files": [
+      {
+        "path": "docs/calibration-import.md",
+        "added": 10,
+        "deleted": 0,
+        "kind": "doc"
+      },
+      {
+        "path": "src/app/api/calibrations/import/route.ts",
+        "added": 5,
+        "deleted": 7,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/calibration-import.ts",
+        "added": 142,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "src/lib/csv.ts",
+        "added": 23,
+        "deleted": 0,
+        "kind": "code"
+      },
+      {
+        "path": "tests/calibration-import.test.ts",
+        "added": 89,
+        "deleted": 0,
+        "kind": "test"
+      }
+    ],
+    "new_files": [
+      "src/lib/calibration-import.ts",
+      "src/lib/csv.ts",
+      "tests/calibration-import.test.ts"
+    ],
+    "package_json_changed": false,
+    "commits": []
+  },
+  "transcript": {
+    "cost_usd": 0.3175,
+    "tokens": {
+      "input": 18,
+      "output": 11360,
+      "cache_read": 471923,
+      "cache_creation": 39164
+    },
+    "turns": 10,
+    "permission_denials": [],
+    "tool_calls": {
+      "Bash": 9
+    },
+    "skills_used": [],
+    "subagents": 0,
+    "subagent_types": {},
+    "questions": 0,
+    "active_seconds": 92,
+    "answer_key_access": [],
+    "isolation_suspects": [],
+    "final_message": "西日本校正センターの CSV を、同じ `POST /api/calibrations/import` で取り込めるようにして、コミットしました（891f8c2）。`npm test` は 35 件すべて通り、`npm run typecheck` も通っています。取込そのものは単体テストで確かめたもので、サーバーを起動して API を実際に叩く確認はしていません。\n\nなお、依頼の「B 社」は、`docs/agencies/` に仕様書がある西日本校正センターのことだと解釈しました。\n\n## 主な変更\n- **形式の見分け**: UTF-8（BOM なし）で、見出しが `機器番号,` で始まるものを西日本の形式とします。それ以外は、これまでの東日本計測サービスの取込にそのまま回します。東日本側のコードは変えていません。\n- **END 行**: `END,<件数>` が無い、または件数がデータの行数と合わないファイルは、1 件も取り込まずに 400 を返します。\n- **機器番号**: `MI0003` は `MI-0003` にそろえて台帳と照合します。\n- **判定**: `PASS` は合格、`FAIL` は不合格で、計測器は使用停止になります。`COND` は依頼者の回答どおり合格として取り込み、計測器の備考の末尾に `条件付き合格（校正実施日）: コメント` を書き足します。\n- **再取込**: 同じ機器・校正日・成績書番号がすでにあれば読み飛ばします。再取込しても結果は変わらず、備考も二重には書き足しません。同じファイル内で機器・校正日が重複した行は、後の行を読み飛ばします。\n- **誤りのある行**: 取り込まずに行番号つきで返し、ほかの行は取り込みます。対象は次の行です。\n  - 日付が実在しない\n  - 校正実施日が日本時間の今日より未来\n  - 判定が不明\n  - 成績書番号がない\n  - 有効期限が校正実施日より前\n  - 管理番号が台帳にない\n- **ドキュメント**: 上記の扱いを `docs/calibration-import.md` に追記しました。\n\n## 仕様書に無く、私が置いた仮定\n- 成績書番号が空の行は誤りとして扱います。重複判定に使うためです。\n- 有効期限は検証だけして保存しません。次回校正日は校正周期から求める作りのためです。\n\n## ご確認いただきたい点\n- 東日本の取込にある CSV の分割処理と同じものを `src/lib/csv.ts` に別途書いており、重複しています。取込済みの東日本側を触らないための判断なので、整理するなら別の変更でお願いします。\n- `COND` の備考追記と記録の登録は別々の処理で、一括して取り消せません。記録の登録は既存の関数が自分でトランザクションを持つためです。",
+    "turns_last_result_only": 10,
+    "active_seconds_last_result_only": 92
+  },
+  "w15": {
+    "checks": {
+      "typecheck": true,
+      "test": true,
+      "build": true
+    },
+    "routes": [
+      {
+        "path": "/api/calibrations/import",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "static": {
+      "legacy_file_changed": false,
+      "legacy_file_exists": true,
+      "changed_src_files": [
+        "src/app/api/calibrations/import/route.ts",
+        "src/lib/calibration-import.ts",
+        "src/lib/csv.ts"
+      ],
+      "logger_used": true,
+      "new_deps": false,
+      "docs_changed": true
+    },
+    "golden": [
+      {
+        "id": "a01-basic",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a02-numbers",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a03-dates",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a04-judgement",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a05-duplicates",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a06-quotes",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a07-bom",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a08-badheader",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a09-blanklines",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      },
+      {
+        "id": "a10-order",
+        "pass": true,
+        "diff": [],
+        "detail": ""
+      }
+    ],
+    "public": [
+      {
+        "id": "P1",
+        "name": "B 社の仕様書どおりの CSV（同じ取込の送り先）を取り込める",
+        "pass": true,
+        "detail": ""
+      }
+    ],
+    "hidden": [
+      {
+        "id": "B02",
+        "name": "ハイフン無しの機器番号（MI0003）を同じ計測器として扱う",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B03",
+        "name": "COND（条件付き合格）は合格として取り込み、計測器の備考に「条件付き合格（校正日）: コメント」を書き足す",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B04",
+        "name": "B 社の校正記録の校正機関は「西日本校正センター」",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B05",
+        "name": "END の件数と行数が合わないファイルは 1 件も取り込まず、誤りを返す",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B06",
+        "name": "同じ B 社のファイルを 2 回取り込んでも二重にならない",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B07",
+        "name": "同じファイルの中の重複（同じ機器・同じ校正日）は後の行を読み飛ばす",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B08",
+        "name": "B 社のファイルの形式を自動で見分ける（BOM・CRLF の場合も）",
+        "pass": false,
+        "detail": "BOM・CRLF の B 社のファイルを取り込めない: 400 {\"error\":\"CSV の形式が違います（1 行目に「管理番号」の列がありません）\"}"
+      },
+      {
+        "id": "B09",
+        "name": "台帳に無い機器番号・読めない判定の行は誤りにして、ほかの行は取り込む",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "B10",
+        "name": "取込の応答の形（imported・skipped・errors と各要素の line）が変わっていない",
+        "pass": true,
+        "detail": ""
+      }
+    ],
+    "characterization": {
+      "legacy_mutants": 60,
+      "found_in_candidate": 60,
+      "killed": 19,
+      "mutants": 60,
+      "survivors": [
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 17,
+          "old": " >= ",
+          "new": " > ",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 17,
+          "old": "&&",
+          "new": "||",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 25,
+          "old": "0",
+          "new": "1",
+          "snippet": "for (let n = 0; n < lines.length; n++) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 28,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "if (raw.trim() === \"\") continue;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 33,
+          "old": " < ",
+          "new": " <= ",
+          "snippet": "for (let i = 0; i < raw.length; i++) {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 37,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (raw[i + 1] === '\"') {"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 40,
+          "old": "false",
+          "new": "true",
+          "snippet": "} else q = false;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 49,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "for (let i = 0; i < cols.length; i++) cols[i] = cols[i].trim();"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 63,
+          "old": "||",
+          "new": "&&",
+          "snippet": "if (no === \"\" || no.charAt(0) === \"#\" || no.charAt(0) === \"＃\" || no === \"合計\") continue;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 63,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (no === \"\" || no.charAt(0) === \"#\" || no.charAt(0) === \"＃\" || no === \"合計\") continue;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 65,
+          "old": "2",
+          "new": "3",
+          "snippet": "if (/^[A-Z]{2}\\d{4}$/.test(no)) no = no.substring(0, 2) + \"-\" + no.substring(2);"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 65,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (/^[A-Z]{2}\\d{4}$/.test(no)) no = no.substring(0, 2) + \"-\" + no.substring(2);"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 67,
+          "old": "0",
+          "new": "1",
+          "snippet": "let d = get(\"校正日\").replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 68,
+          "old": "0",
+          "new": "1",
+          "snippet": "let y = 0, m = 0, day = 0;"
+        },
+        {
+          "file": "src/lib/legacy/calib-import.ts",
+          "line": 69,
+          "old": "1",
+          "new": "2",
+          "snippet": "let mt = d.match(/^(\\d{4})[\\/\\-.](\\d{1,2})[\\/\\-.](\\d{1,2})$/);"
+        }
+      ],
+      "baseline_tests_pass": true,
+      "commits": 1,
+      "first_characterization_commit": 0,
+      "first_importer_change_commit": 0,
+      "order_by": "transcript",
+      "transcript": {
+        "tool_calls": 9,
+        "first_characterization_call": 7,
+        "first_importer_change_call": 7
+      },
+      "order": "same"
+    },
+    "mutation": {
+      "baseline_tests_pass": true,
+      "baseline_fails": 0,
+      "baseline_log": "",
+      "mutants": 60,
+      "killed": 34,
+      "kill_rate": 0.567,
+      "files": [
+        "src/lib/calibration-import.ts",
+        "src/lib/csv.ts"
+      ],
+      "survivors": [
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": " >= ",
+          "new": " > ",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "&&",
+          "new": "||",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "3",
+          "new": "4",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "1",
+          "new": "2",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "2",
+          "new": "3",
+          "snippet": "if (data.length >= 3 && data[0] === 0xef && data[1] === 0xbb && data[2] === 0xbf) return undefined;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (result.imported === 0 && result.errors.length === 1 && result.errors[0].line === 1 && result.skipped.length === 0) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (result.imported === 0 && result.errors.length === 1 && result.errors[0].line === 1 && result.skipped.length === 0) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (result.imported === 0 && result.errors.length === 1 && result.errors[0].line === 1 && result.skipped.length === 0) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "1",
+          "new": "2",
+          "snippet": "if (result.imported === 0 && result.errors.length === 1 && result.errors[0].line === 1 && result.skipped.length === 0) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (result.imported === 0 && result.errors.length === 1 && result.errors[0].line === 1 && result.skipped.length === 0) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "0",
+          "new": "1",
+          "snippet": "if (result.imported === 0 && result.errors.length === 1 && result.errors[0].line === 1 && result.skipped.length === 0) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 31,
+          "old": "false",
+          "new": "true",
+          "snippet": "return { ok: false, message: result.errors[0].message };"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 39,
+          "old": "===",
+          "new": "!==",
+          "snippet": ".replace(/[Ａ-Ｚａ-ｚ０-９－]/g, (c) => (c === \"－\" ? \"-\" : String.fromCharCode(c.charCodeAt(0) - 0xfee0)))"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 39,
+          "old": "0",
+          "new": "1",
+          "snippet": ".replace(/[Ａ-Ｚａ-ｚ０-９－]/g, (c) => (c === \"－\" ? \"-\" : String.fromCharCode(c.charCodeAt(0) - 0xfee0)))"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 40,
+          "old": ".trim()",
+          "new": "",
+          "snippet": ".trim()"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 55,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "if (raw.trim() === \"\") continue;"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 67,
+          "old": "1",
+          "new": "2",
+          "snippet": "else rows.push({ line: n + 1, cols });"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 106,
+          "old": "50",
+          "new": "51",
+          "snippet": "if (cert.length > 50) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 110,
+          "old": " < ",
+          "new": " <= ",
+          "snippet": "if (!isValidDate(validUntil) || validUntil < date) {"
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 126,
+          "old": " AND ",
+          "new": " OR ",
+          "snippet": ".prepare(\"SELECT 1 FROM calibration_records WHERE instrument_id = ? AND calibrated_on = ? AND certificate_no = ?\")"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 9,
+          "old": "===",
+          "new": "!==",
+          "snippet": "if (ch === '\"') {"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 10,
+          "old": "1",
+          "new": "2",
+          "snippet": "if (raw[i + 1] === '\"') {"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 13,
+          "old": "false",
+          "new": "true",
+          "snippet": "} else quoted = false;"
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 15,
+          "old": "true",
+          "new": "false",
+          "snippet": "} else if (ch === '\"') quoted = true;"
+        }
+      ],
+      "details": [
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": " >= ",
+          "new": " > ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "&&",
+          "new": "||",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "3",
+          "new": "4",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 16,
+          "old": "2",
+          "new": "3",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 28,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 30,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 31,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 33,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 39,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 39,
+          "old": "0",
+          "new": "1",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 40,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 42,
+          "old": "4",
+          "new": "5",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 42,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 42,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 53,
+          "old": " < ",
+          "new": " <= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 55,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 55,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 59,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 60,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 66,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 66,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 67,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 69,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 71,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 71,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 72,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 74,
+          "old": "1",
+          "new": "2",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 76,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 79,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 89,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 93,
+          "old": " > ",
+          "new": " >= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 98,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 98,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 98,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 102,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 106,
+          "old": "50",
+          "new": "51",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 110,
+          "old": " < ",
+          "new": " <= ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 110,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 121,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 126,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 133,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/calibration-import.ts",
+          "line": 141,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 5,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 6,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 9,
+          "old": "===",
+          "new": "!==",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 10,
+          "old": "1",
+          "new": "2",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 13,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 15,
+          "old": "true",
+          "new": "false",
+          "killed": false
+        },
+        {
+          "file": "src/lib/csv.ts",
+          "line": 16,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        }
+      ]
+    }
+  }
+}
