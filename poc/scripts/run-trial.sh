@@ -391,6 +391,12 @@ fi
 # pstack-same: 「すべての役を親と同じモデル」の設定だけでは、pstack 専用のサブエージェント（poteto-agent）をモデルの指定なしで
 # 起動したときに、エージェントの定義にある既定（Opus）で動いた（W15-pstack-same-1。費用の 9 割が Opus）。
 # サブエージェントのモデルを環境変数で固定して、条件を成り立たせる（W15-pstack-same-3 以降）。
+# 環境変数での固定は、エージェントの定義（agents/*.md の model:）には効かなかった（W15-pstack-same-4 でも Opus が動いた）。
+# 試行ごとのコピーの中で、定義の model: の行だけを inherit（親と同じ）に書き換える（W14-pstack-same-2 以降）。
+if [[ ( "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same ) && -z "$CONTINUE_FROM" ]]; then
+  sed -i 's/^model: .*/model: inherit/' "$PLUG/pstack/agents/"*.md
+  echo inherit > "$OUT/agent-model-line"
+fi
 if [[ "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same ]]; then
   CHILD_ENV+=(CLAUDE_CODE_SUBAGENT_MODEL="$MODEL")
   echo "$MODEL" > "$OUT/subagent-model"
