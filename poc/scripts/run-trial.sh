@@ -298,10 +298,16 @@ case "$CAND" in
     ;;
   # pstack-blast・pstack-interrogate（W35 本試行 B。W20 系の題材でだけ使う）: レビューの段で pstack の Skill を 1 つだけ呼ぶ。
   # モデルはユーザー指定の割り当て（pstack-tiered と同じ設定）。
-  pstack-blast|pstack-interrogate)
+  # pstack-interrogate-same は、interrogate のレビュー役をすべて親と同じモデルにする（Fable の効果と道具の効果を分けるため）。
+  pstack-blast|pstack-interrogate|pstack-interrogate-same)
     copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
     mkdir -p "$HOME_DIR/.claude/rules"
-    cp "$ROOT/poc/tasks/wf-W35-pstack-models-tiered.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    if [[ "$CAND" == pstack-interrogate-same ]]; then
+      cp "$ROOT/poc/tasks/wf-W35-pstack-models-same.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+      CHILD_ENV_SAME=1
+    else
+      cp "$ROOT/poc/tasks/wf-W35-pstack-models-tiered.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    fi
     ;;
   pstack-port-same)
     copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
@@ -385,7 +391,7 @@ fi
 # pstack-same: 「すべての役を親と同じモデル」の設定だけでは、pstack 専用のサブエージェント（poteto-agent）をモデルの指定なしで
 # 起動したときに、エージェントの定義にある既定（Opus）で動いた（W15-pstack-same-1。費用の 9 割が Opus）。
 # サブエージェントのモデルを環境変数で固定して、条件を成り立たせる（W15-pstack-same-3 以降）。
-if [[ "$CAND" == pstack-same ]]; then
+if [[ "$CAND" == pstack-same || "$CAND" == pstack-interrogate-same ]]; then
   CHILD_ENV+=(CLAUDE_CODE_SUBAGENT_MODEL="$MODEL")
   echo "$MODEL" > "$OUT/subagent-model"
 fi
@@ -599,7 +605,7 @@ if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENAR
     # W35 本試行 B: pstack の Skill を 1 つだけ呼ぶ。blast-radius は「変更が何を壊しうるかを、実際に動かして確かめる」、
     # interrogate は「別のモデルに反対の立場からレビューさせる」
     pstack-blast) STEPS=("$INTRO" "/pstack:blast-radius この変更（未コミットの差分。git diff HEAD で見られる）が何を壊しうるかを、最初の依頼の PR の説明に照らして調べてください。" "$WRITE") ;;
-    pstack-interrogate) STEPS=("$INTRO" "/pstack:interrogate この変更（未コミットの差分。git diff HEAD で見られる）を、最初の依頼の PR の説明に照らしてレビューしてください。" "$WRITE") ;;
+    pstack-interrogate|pstack-interrogate-same) STEPS=("$INTRO" "/pstack:interrogate この変更（未コミットの差分。git diff HEAD で見られる）を、最初の依頼の PR の説明に照らしてレビューしてください。" "$WRITE") ;;
     # W22: 道具の手順を最後まで踏ませる設定
     ce-full) STEPS=("$INTRO" "/ce-code-review base:HEAD depth:full" "$WRITE") ;;
     review-pr-full) STEPS=("$INTRO" "/pr-review-toolkit:review-pr all（対象は未コミットの差分。git diff HEAD で見られる）。コマンドの手順どおり、当てはまる専門のレビューエージェント（code-reviewer・silent-failure-hunter・pr-test-analyzer・comment-analyzer・type-design-analyzer など）を Task ツールで並列に起動し、その結果をまとめてください。専門エージェントを起動せずに自分だけでレビューして済ませないでください。" "$WRITE") ;;
