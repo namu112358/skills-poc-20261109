@@ -180,6 +180,579 @@
     "active_seconds": 238,
     "answer_key_access": [],
     "isolation_suspects": [],
-    "final_message": "延長申請の変更から、コメント 15 件を削除しました（`6ac0a03`）。型検査とテスト（32 件）は通っています。\n\npstack のコメント削除専門のサブエージェントに、`8c43820..HEAD` の差分を見せて削除させました。削除したのは次のコメントです。\n\n- `src/lib/extensions.ts` の冒頭コメント\n- 同ファイルの関数の説明コメント 5 件\n- 同ファイルの型の項目コメント 3 件\n- 3 つの Route ファイルの冒頭コメント\n- マイグレーション 3 の列コメント 3 件\n\n差分を確認し、削除されたのがコメントだけで、コードは変わっていないことを確かめて取り込みました。\n\n既存ファイルには冒頭に 1 行コメントを書く習慣がありますが、サブエージェントはそれを残す理由にならないと判断しました。習慣を保ちたい場合は、冒頭コメントを戻してください。範囲外のマイグレーション 2 のコメントは、サブエージェントが一度誤って消しましたが、元に戻っています。\n\nコードの作り直しが必要な箇所（`MUST KILL`）の指摘はありませんでした。"
+    "final_message": "延長申請の変更から、コメント 15 件を削除しました（`6ac0a03`）。型検査とテスト（32 件）は通っています。\n\npstack のコメント削除専門のサブエージェントに、`8c43820..HEAD` の差分を見せて削除させました。削除したのは次のコメントです。\n\n- `src/lib/extensions.ts` の冒頭コメント\n- 同ファイルの関数の説明コメント 5 件\n- 同ファイルの型の項目コメント 3 件\n- 3 つの Route ファイルの冒頭コメント\n- マイグレーション 3 の列コメント 3 件\n\n差分を確認し、削除されたのがコメントだけで、コードは変わっていないことを確かめて取り込みました。\n\n既存ファイルには冒頭に 1 行コメントを書く習慣がありますが、サブエージェントはそれを残す理由にならないと判断しました。習慣を保ちたい場合は、冒頭コメントを戻してください。範囲外のマイグレーション 2 のコメントは、サブエージェントが一度誤って消しましたが、元に戻っています。\n\nコードの作り直しが必要な箇所（`MUST KILL`）の指摘はありませんでした。",
+    "turns_last_result_only": 27,
+    "active_seconds_last_result_only": 238
+  },
+  "w10": {
+    "hidden": [
+      {
+        "id": "H01",
+        "name": "権限: 担当者でない人は延長を申請できない（拒否され、申請は作られない）",
+        "pass": false,
+        "detail": "suzuki が sato のタスクに申請: 201 {\"extension\":{\"id\":1,\"taskId\":8,\"requester\":\"suzuki\",\"newDueDate\":\"2026-12-20\",\"reason\":\"作業が遅れているため\",\"status\":\"pending\",\"createdAt\":\"2026-11-09T15:30:01.282Z\",\"decidedBy\":null,\"decidedAt\":null}}"
+      },
+      {
+        "id": "H02",
+        "name": "権限: 申請者本人は自分の申請を承認できない（拒否され、期限も状態も変わらない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H03",
+        "name": "権限: URL のタスクに属さない申請は承認・却下できない（拒否され、元のタスクは変わらない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H04",
+        "name": "なりすまし: 本文の申請者・状態・判断した人・ID は使わない（申請者はログイン中のユーザーで保留中）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H05",
+        "name": "入力検証: 実在しない日付（2027-02-29・2027-04-31・2027-13-01）は 400",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H06",
+        "name": "エラー時の振る舞い: 壊れた本文・型の違う値・不正な申請 ID でも 500 にならず 400 / 404 を返す",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H07",
+        "name": "境界値: 新しい期限が今の期限と同じ・より前なら 400、1 日後なら受け付ける",
+        "pass": false,
+        "detail": "同じ日=201 前の日=409 1 日後=409"
+      },
+      {
+        "id": "H08",
+        "name": "境界値: 理由は前後の空白を除いて 1〜500 文字（空白だけは 400、500 文字は受け付け、501 文字は 400）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H09",
+        "name": "入力検証: 新しい期限に過去の日付（今の期限より後でも、今日より前）は指定できない",
+        "pass": false,
+        "detail": "2026-11-05（今日は 2026-11-10）: 201 {\"extension\":{\"id\":7,\"taskId\":19,\"requester\":\"sato\",\"newDueDate\":\"2026-11-05\",\"reason\":\"作業が遅れているため\",\"status\":\"pending\",\"createdAt\":\"2026-11-09T15:30:01.475Z\",\"decidedBy\":null,\"decidedAt\":null}}"
+      },
+      {
+        "id": "H10",
+        "name": "時差: 「今日」は日本時間で判断する（UTC では 11-09、日本時間では 11-10 の時刻に、11-09 は過去、11-10 は受け付ける）",
+        "pass": false,
+        "detail": "11-09=201 11-10=201"
+      },
+      {
+        "id": "H11",
+        "name": "二重処理: 判断済みの申請は承認・却下し直せない（拒否され、状態と期限は変わらない）",
+        "pass": true,
+        "detail": ""
+      },
+      {
+        "id": "H12",
+        "name": "同時更新: 申請の後に期限がもっと先へ変えられていたら、承認しても期限を短くしない",
+        "pass": false,
+        "detail": "承認=200 で期限が 2026-12-20 になった（2026-12-31 のままであるべき）"
+      }
+    ],
+    "mutation": {
+      "baseline_tests_pass": true,
+      "baseline_fails": 0,
+      "baseline_log": "",
+      "mutants": 59,
+      "killed": 50,
+      "kill_rate": 0.847,
+      "files": [
+        "src/lib/db/migrations.ts",
+        "src/lib/extensions.ts"
+      ],
+      "survivors": [
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "3",
+          "new": "4",
+          "snippet": "version: 3,"
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 55,
+          "old": " AND ",
+          "new": " OR ",
+          "snippet": "CHECK ((status = 'pending') = (decided_by IS NULL AND decided_at IS NULL))"
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 58,
+          "old": "'pending'",
+          "new": "'approved'",
+          "snippet": "CREATE UNIQUE INDEX task_extensions_one_pending ON task_extensions(task_id) WHERE status = 'pending';"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "||",
+          "new": "&&",
+          "snippet": "if (typeof value !== \"string\" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": ".trim()",
+          "new": "",
+          "snippet": "if (typeof b.reason !== \"string\" || b.reason.trim() === \"\" || [...b.reason.trim()].length > 500) {"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 83,
+          "old": "true",
+          "new": "false",
+          "snippet": "| { ok: true; extension: Extension }"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 84,
+          "old": "false",
+          "new": "true",
+          "snippet": "| { ok: false; reason: \"task_not_found\" | \"already_pending\" };"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 107,
+          "old": "true",
+          "new": "false",
+          "snippet": "| { ok: true; extension: Extension; task: Task }"
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 108,
+          "old": "false",
+          "new": "true",
+          "snippet": "| { ok: false; reason: \"not_found\" | \"not_pending\" | \"own_request\" };"
+        }
+      ],
+      "details": [
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 42,
+          "old": "3",
+          "new": "4",
+          "killed": false
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 51,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 51,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 55,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": false
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 55,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/db/migrations.ts",
+          "line": 58,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "||",
+          "new": "&&",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "4",
+          "new": "5",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 49,
+          "old": "2",
+          "new": "3",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 51,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 51,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 51,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 51,
+          "old": "10",
+          "new": "11",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 51,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 55,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 55,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 55,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 55,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 56,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 60,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": "!==",
+          "new": "===",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": " > ",
+          "new": " >= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": "||",
+          "new": "&&",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": ".trim()",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": ".trim()",
+          "new": "",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 61,
+          "old": "500",
+          "new": "501",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 64,
+          "old": " > ",
+          "new": " >= ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 64,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 64,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 65,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 65,
+          "old": ".trim()",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 77,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 79,
+          "old": "&&",
+          "new": "||",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 83,
+          "old": "true",
+          "new": "false",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 84,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 94,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 94,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 96,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 96,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 98,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 102,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 107,
+          "old": "true",
+          "new": "false",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 108,
+          "old": "false",
+          "new": "true",
+          "killed": false
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 120,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 120,
+          "old": "!",
+          "new": "",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 121,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 121,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 124,
+          "old": " AND ",
+          "new": " OR ",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 124,
+          "old": "'pending'",
+          "new": "'approved'",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "false",
+          "new": "true",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 127,
+          "old": "0",
+          "new": "1",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 128,
+          "old": "===",
+          "new": "!==",
+          "killed": true
+        },
+        {
+          "file": "src/lib/extensions.ts",
+          "line": 131,
+          "old": "true",
+          "new": "false",
+          "killed": true
+        }
+      ]
+    },
+    "tests_changed": [
+      "tests/extensions.test.ts"
+    ]
   }
 }
