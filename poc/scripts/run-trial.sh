@@ -2,7 +2,7 @@
 # 開発ワークフローの試行を 1 回実行する。
 # 使い方: poc/scripts/run-trial.sh <シナリオ> <候補> <回>
 #   候補: baseline | superpowers | feature-dev | compound-engineering | gstack
-#         | pstack-default | pstack-same | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
+#         | pstack-default | pstack-same | pstack-tiered | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
 #         | baseline-conventions（W12 で追加。候補なしで、作業用コピーの CLAUDE.md の末尾に開発規約だけを足す）
 #         | ui-none | ui-all | ui-a | ui-fd | ui-pm | ui-fd-md | ui-a-md | ui-all-md | ui-fd-md-wdg | ui-fd-md-imp | ui-wdg-rv | ui-a-rv（U1 の課題だけ。*-rv は U4。*-md は U2、*-md-* は U3。UI/UX 系ツールの組み合わせ。poc/tasks/wf-U1-design.md）
 #   （gstack の setup 実行は 2026-11-09 にユーザーの許可を得た。専用 HOME の中だけで実行する）
@@ -275,11 +275,12 @@ case "$CAND" in
   #   ~/.claude/rules/pstack-models.md に置く（作業用コピーには置かないので、差分に入らない）。
   # pstack-port-same は個人が保守する移植版（michael-denyer/pstack-claude）で、同じくすべての役を親と同じモデルにする
   #（設定は ~/.claude/pstack-models.md に置き、HOME の CLAUDE.md から読み込む。移植版の案内どおり）。
-  pstack-default|pstack-same)
+  #   pstack-tiered は、ユーザーが指定した割り当て（実装は Sonnet、検索などのただの作業は Haiku、複雑な内容は Fable）。
+  pstack-default|pstack-same|pstack-tiered)
     copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
-    if [[ "$CAND" == pstack-same && -z "$CONTINUE_FROM" ]]; then
+    if [[ "$CAND" != pstack-default && -z "$CONTINUE_FROM" ]]; then
       mkdir -p "$HOME_DIR/.claude/rules"
-      cp "$ROOT/poc/tasks/wf-W35-pstack-models-same.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+      cp "$ROOT/poc/tasks/wf-W35-pstack-models-${CAND#pstack-}.md" "$HOME_DIR/.claude/rules/pstack-models.md"
     fi
     ;;
   pstack-port-same)
@@ -353,6 +354,19 @@ fi
 if [[ "$CAND" == gstack ]]; then
   # gstack 自身のコマンド（~/.claude/skills/gstack/bin/*）
   ALLOWED+=("Bash($GSTACK/bin/:*)" "Bash(~/.claude/skills/gstack/bin/:*)" "Bash(bun $GSTACK/:*)")
+fi
+# W35（poc/tasks/wf-W35-design.md）: pstack は、実装をサブエージェントに任せ、実物（起動したサーバー）で確かめる。
+# 予備試行（W10-pstack-same-1）で、サブエージェントの python3 での書き込みと、確認用のスクリプト（bash <一時ファイル>）の
+# 実行が拒否され、任せた実装が 1 行も進まず、実サーバーでの確認もできなかった。pstack が設計どおりに動けるよう、
+# スクリプトの実行を許可する（2026-12-02 コーディネーター判断。CLAUDE.md の例外: 子セッションの許可リストの変更）。
+# 比べる相手の baseline の取り直しにも同じ許可を当てる（POC_ALLOW_W35=1）。当てたことは raw/<ID>/allow-w35 に記録する。
+if [[ "$CAND" == pstack-* || "${POC_ALLOW_W35:-}" == 1 ]]; then
+  ALLOWED+=(
+    "Bash(python3:*)" "Bash(node:*)" "Bash(timeout * node*)" "Bash(npx tsx:*)" "Bash(npx tsc:*)"
+    "Bash(npm test:*)" "Bash(npm run test:*)" "Bash(bash /tmp/:*)" "Bash(sh /tmp/:*)"
+    "Bash(curl:*)" "Bash(echo:*)" "Bash(sed:*)" "Bash(sort:*)" "Bash(pkill:*)" "Bash(kill:*)"
+  )
+  echo 1 > "$OUT/allow-w35"
 fi
 # W6 以降（UI 実装からブラウザ検証まで）: 開発サーバーの起動とブラウザ操作を許可する（2026-11-09 追加）。
 # W1〜W5 は比較の条件を揃えるため従来の許可リストのまま。サーバーは試行後に reap_servers が止める。
@@ -468,7 +482,7 @@ else
     compound-engineering) STEPS=("/ce-plan $TASK" "/ce-work" "/ce-code-review") ;;
     gstack) STEPS=("$TASK" "/review") ;;
     # W35: 入口で poteto-mode を必ず呼ぶ（案内まかせにすると、呼ばれないときに道具なしと同じになる）
-    pstack-default|pstack-same|pstack-port-same) STEPS=("/pstack:poteto-mode $TASK") ;;
+    pstack-default|pstack-same|pstack-tiered|pstack-port-same) STEPS=("/pstack:poteto-mode $TASK") ;;
   esac
   # W12: 質問はメッセージ本文か ask-po で受ける。質問ツールは無人では答えられないので外す（W3 と同じ）
   [[ "$SCENARIO" == W12 ]] && EXTRA=(--disallowedTools AskUserQuestion)
