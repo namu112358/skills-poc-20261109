@@ -339,7 +339,7 @@ case "$CAND" in
   # Skill を 1 つずつ使う。モデルはすべて親と同じ（W35 の pstack-same と同じ設定の紙）。
   # statechart は初回に mise で TLC を入れようとするが、この環境に mise は無いので、先に取ってある tla2tools.jar を環境変数で渡す
   #（Skill の案内にある方法。Skill の中身は変えない）。
-  pstack-tdd|pstack-show|pstack-how|pstack-statechart)
+  pstack-tdd|pstack-show|pstack-how|pstack-statechart|pstack-issue-chain)
     copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
     if [[ -z "$CONTINUE_FROM" ]]; then
       mkdir -p "$HOME_DIR/.claude/rules"
@@ -582,6 +582,8 @@ else
     pstack-default|pstack-same|pstack-tiered|pstack-port-same|pstack-official) STEPS=("/pstack:poteto-mode $TASK") ;;
     # W42: 人気の Skill を 1 つずつ。tdd・show-me-your-work は課題にそのまま当てる。how・statechart は先に調べさせてから、同じ会話で課題を渡す
     pstack-tdd) STEPS=("/pstack:tdd $TASK") ;;
+    # W44: Issue を書く工程。依頼を自分の言葉で言い直す → 深める → Issue にまとめる、の順に pstack の Skill を当てる
+    pstack-issue-chain) STEPS=("/pstack:in-your-own-words $TASK" "/pstack:sharpen ここまでの理解をもとに、最初の依頼を深めてください。" "ここまでの内容をもとに、最初の依頼のとおりに ISSUE.md を書いて、git にコミットしてください。") ;;
     pstack-show) STEPS=("/pstack:show-me-your-work $TASK") ;;
     pstack-how) STEPS=("/pstack:how 校正に出す予定の自動組みと、機関からの回答の取り込みが、いまどう動いているかを調べてください（関わる API・データと、ほかの機能とのつながり）。この手順ではコードを変えないでください。" "$TASK") ;;
     pstack-statechart) STEPS=("/pstack:statechart 校正に出す予定が、予定に関わる操作でどう移り変わるかを、今のコードから TLA+ のモデルにして検査し、決まりが破れる道筋があれば挙げてください。TLC は環境変数 TLA2TOOLS・JAVA で使えます。モデルと出力は作業用のフォルダの外（/tmp の下）に置き、この手順ではコードを変えないでください。" "$TASK") ;;
