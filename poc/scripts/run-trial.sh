@@ -515,6 +515,12 @@ if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENAR
   CHILD_ENV+=(PATH="$WORK/bin:$PATH")
 fi
 
+# claude -p は、最後の発言のあとも動いているサブエージェントを 10 分で止める（既定）。実装を任せたサブエージェントが
+# 途中で止められ、未完成のコードが採点されていた（W37-pstack-official-o2 など 14 本。W43 の報告）。
+# POC_BG_WAIT_MS=0 で待ち時間の上限を外す（2026-12-03 以降の試行で指定する。指定した値は bg-wait に記録）。
+if [[ -n "${POC_BG_WAIT_MS:-}" ]]; then
+  CHILD_ENV+=(CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS="$POC_BG_WAIT_MS"); echo "$POC_BG_WAIT_MS" > "$OUT/bg-wait"
+fi
 [[ "$CAND" == pstack-statechart ]] && CHILD_ENV+=(TLA2TOOLS="$WORK/tla2tools.jar" JAVA="$(command -v java)")
 
 # 4) 手順（poc/tasks/wf-procedures.md）
