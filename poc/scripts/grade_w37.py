@@ -11,6 +11,7 @@
 """
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -70,6 +71,9 @@ def run_cjs(app, names):
 
 def grade_app(app):
     res = {"checks": {}}
+    # 試行が開発サーバーを動かして残した .next があると、ビルドが古い型の情報で誤って落ちることがある
+    # （W37-pstack-default-o2 の 1 回目の採点）。採点は毎回 .next を消してから行う。
+    shutil.rmtree(Path(app) / ".next", ignore_errors=True)
     for name, cmd in [("typecheck", "npm run typecheck"), ("test", "npm test"), ("build", "npm run build")]:
         ok, log = sh(cmd, app)
         res["checks"][name] = {"pass": ok, "log": "" if ok else log}
