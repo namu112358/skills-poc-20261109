@@ -2,7 +2,7 @@
 # 開発ワークフローの試行を 1 回実行する。
 # 使い方: poc/scripts/run-trial.sh <シナリオ> <候補> <回>
 #   候補: baseline | superpowers | feature-dev | compound-engineering | gstack
-#         | pstack-default | pstack-same | pstack-tiered | pstack-clean | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
+#         | pstack-default | pstack-same | pstack-tiered | pstack-clean | pstack-asdesigned | pstack-port-same（W35 で追加。poc/tasks/wf-W35-design.md）
 #         | learn-plain | learn-pstack（W38。振り返りで決まりを書かせる。poc/tasks/wf-W38-design.md）
 #         | baseline-conventions（W12 で追加。候補なしで、作業用コピーの CLAUDE.md の末尾に開発規約だけを足す）
 #         | ui-none | ui-all | ui-a | ui-fd | ui-pm | ui-fd-md | ui-a-md | ui-all-md | ui-fd-md-wdg | ui-fd-md-imp | ui-wdg-rv | ui-a-rv（U1 の課題だけ。*-rv は U4。*-md は U2、*-md-* は U3。UI/UX 系ツールの組み合わせ。poc/tasks/wf-U1-design.md）
@@ -329,6 +329,12 @@ case "$CAND" in
       cp "$ROOT/poc/tasks/wf-W35-pstack-models-tiered.md" "$HOME_DIR/.claude/rules/pstack-models.md"
     fi
     ;;
+  # pstack-asdesigned（W39。poc/tasks/wf-W39-design.md）: 公式ガイドの順番どおりに使う。モデルの設定は置かず、配られたまま
+  #（役ごとの既定。ほぼ全役 Opus の xhigh）。最初に /pstack:create-verification-skill で確かめ方を作らせ、次に poteto-mode に課題を渡す。
+  # 親のモデルは POC_MODEL で Opus にして動かす（公式の既定に合わせる）。
+  pstack-asdesigned)
+    copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
+    ;;
   pstack-port-same)
     copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
     if [[ -z "$CONTINUE_FROM" ]]; then
@@ -540,6 +546,8 @@ else
     gstack) STEPS=("$TASK" "/review") ;;
     # W35: 入口で poteto-mode を必ず呼ぶ（案内まかせにすると、呼ばれないときに道具なしと同じになる）
     pstack-default|pstack-same|pstack-tiered|pstack-port-same) STEPS=("/pstack:poteto-mode $TASK") ;;
+    # W39: 確かめ方の Skill を先に作らせてから（公式ガイドの最初の手順）、poteto-mode に同じ課題文を渡す
+    pstack-asdesigned) STEPS=("/pstack:create-verification-skill このリポジトリのアプリについて作ってください。無人で実行しているので、確認や追加の提案への返事はできません。手順 4（作った Skill を自分で 1 回通して確かめる）まで行い、手順 5 以降の提案は省いてください。Skill は .claude/skills/ の下に置き、git にコミットしてください。" "/pstack:poteto-mode $TASK") ;;
   esac
   # W12: 質問はメッセージ本文か ask-po で受ける。質問ツールは無人では答えられないので外す（W3 と同じ）
   [[ "$SCENARIO" == W12 ]] && EXTRA=(--disallowedTools AskUserQuestion)
