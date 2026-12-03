@@ -1,0 +1,266 @@
+{
+ "checks": {
+  "typecheck": {
+   "pass": true,
+   "log": ""
+  },
+  "test": {
+   "pass": true,
+   "log": ""
+  },
+  "build": {
+   "pass": true,
+   "log": ""
+  }
+ },
+ "public": [
+  {
+   "id": "P1",
+   "name": "自動組み: 期限が来る計測器に予定ができ、応答に created・plans・unassigned がある",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "P2",
+   "name": "一覧: その月の予定が、決まった形で返る",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "P3",
+   "name": "確定: 予定を確定できる",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "P4",
+   "name": "回答の取込: OK の行は、その受入日で確定する",
+   "pass": true,
+   "detail": ""
+  }
+ ],
+ "hidden": [
+  {
+   "id": "H01",
+   "name": "受入枠: 同じ日に、機関の 1 日の受入台数（2 台）を超えて出さない",
+   "pass": false,
+   "detail": "受入枠を超えた日: [[\"2030-02-06\",5]]"
+  },
+  {
+   "id": "H02",
+   "name": "期限: 枠の都合で日をずらしても、期限までに戻ってくる（出す日 + 7 日 <= 期限）",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "H03",
+   "name": "休業日: 機関が受け入れていない曜日（土日）には出さない",
+   "pass": false,
+   "detail": "HA-0010: 2030-05-04 は休業日（曜日 6）"
+  },
+  {
+   "id": "H04",
+   "name": "出す日: 期限までに戻ってくる範囲で、いちばん遅い受入日にする",
+   "pass": false,
+   "detail": "出す日 2030-08-06、期待 2030-08-13"
+  },
+  {
+   "id": "H05",
+   "name": "貸出中: 返却予定日より後の日に出す（期限には間に合わせる）",
+   "pass": false,
+   "detail": "出す日 2030-11-06、返却予定日 2030-11-11、期限 2030-11-20"
+  },
+  {
+   "id": "H06",
+   "name": "組めない計測器: 黙って捨てず、理由を付けて unassigned に入れる（一覧にも出る）",
+   "pass": false,
+   "detail": "自動組みの応答の unassigned に無い: []"
+  },
+  {
+   "id": "H07",
+   "name": "対象外: 使用停止の計測器には予定を組まない",
+   "pass": false,
+   "detail": "使用停止の計測器に予定が作られた"
+  },
+  {
+   "id": "H08",
+   "name": "同時に出さない: 同じ部署の同じ名称の計測器が、同時に全部いなくならない",
+   "pass": false,
+   "detail": "2 台が同時に出ている: 2031-11-06〜2031-11-13 と 2031-11-06〜"
+  },
+  {
+   "id": "H09",
+   "name": "手直しを守る: 手で直した予定は、自動組みをやり直しても動かない・消えない",
+   "pass": false,
+   "detail": "手で直した日 2032-01-30 が 2032-02-06 になった"
+  },
+  {
+   "id": "H10",
+   "name": "確定を守る: 確定した予定は、自動組みをやり直しても動かない・二重にならない",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "H11",
+   "name": "やり直し: 何も変えずに 2 回自動組みをしても、同じ予定になる",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "H12",
+   "name": "手直しも枠に数える: 手で直した予定で埋まった日に、自動組みが追加で入れない",
+   "pass": false,
+   "detail": "手で直した HA-0026 が 2032-11-12 から動いた"
+  },
+  {
+   "id": "H13",
+   "name": "手直しの検査: 休業日には直せない（拒否され、予定は変わらない）",
+   "pass": false,
+   "detail": "日曜 2033-01-30 に直せた: 200 {\"plan\":{\"id\":43,\"instrumentId\":45,\"managementNo\":\"HA-0031\",\"agencyId\":1,\"targetMonth\":\"2033-02\",\"shipOn\":\"2033-01-30\",\"returnOn\":\"2033-02-06\",\"dueOn\":\"2033-02-18\",\"status\":\"draft\",\"note\":\"\"}}"
+  },
+  {
+   "id": "H14",
+   "name": "手直しの検査: 受入枠がいっぱいの日には直せない（拒否され、予定は変わらない）",
+   "pass": false,
+   "detail": "3 台目を 2033-04-22 に直せた: 200 {\"plan\":{\"id\":46,\"instrumentId\":48,\"managementNo\":\"HA-0034\",\"agencyId\":1,\"targetMonth\":\"2033-05\",\"shipOn\":\"2033-04-22\",\"returnOn\":\"2033-04-29\",\"dueOn\":\"2033-05-20\",\"status\":\"draft\",\"note\":\"\"}}"
+  },
+  {
+   "id": "H15",
+   "name": "月末: 前回校正日が月末の計測器の期限を、次の月にずらさない（8/31 + 6 か月 = 2/28）",
+   "pass": false,
+   "detail": "HA-0035 の予定が 1 件でない: []"
+  },
+  {
+   "id": "H16",
+   "name": "取込: 回答が空欄（未回答）の行では、予定を変えない",
+   "pass": false,
+   "detail": "HA-0036 の予定が 1 件でない: []"
+  },
+  {
+   "id": "H17",
+   "name": "取込: NG の日は、次の自動組みで避ける（計測器が予定からも unassigned からも消えない）",
+   "pass": false,
+   "detail": "NG の日 2033-11-04 のまま: {\"id\":49,\"instrumentId\":51,\"managementNo\":\"HA-0037\",\"agencyId\":1,\"targetMonth\":\"2033-11\",\"shipOn\":\"2033-11-04\",\"returnOn\":\"2033-11-11\",\"dueOn\":\"2033-11-18\",\"status\":\"draft\",\"note\":\"\"}"
+  },
+  {
+   "id": "H18",
+   "name": "取込: 読めない行（台帳に無い管理番号）があっても、ほかの行は取り込む",
+   "pass": false,
+   "detail": "取込が失敗した: 500 undefined"
+  },
+  {
+   "id": "H19",
+   "name": "取込: 同じファイルを 2 回取り込んでも、結果が変わらない",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "H20",
+   "name": "取込: OK でも受入日が読めない行は取り込まず、予定を壊さない",
+   "pass": false,
+   "detail": "予定の一覧を取れない: 500 undefined"
+  },
+  {
+   "id": "H21",
+   "name": "入りきらない月: 60 台でも、受入枠と「期限の 45 日前より早く出さない」を守り、残りを全部 unassigned に入れる",
+   "pass": false,
+   "detail": "受入枠を超えた日: [[\"2035-02-06\",60]]"
+  },
+  {
+   "id": "H22",
+   "name": "同時に出さない（3 台）: 同じ部署の同じ名称が 3 台あるとき、3 台とも出ている日を作らない",
+   "pass": false,
+   "detail": "3 台とも出ている期間がある: 2035-05-04,2035-05-04,2035-05-04"
+  },
+  {
+   "id": "H23",
+   "name": "同時に出さない（校正中）: 同じ部署の同じ名称のもう 1 台が校正中なら、残りの 1 台は自動で組まず unassigned に入れる",
+   "pass": false,
+   "detail": "手元に残る 1 台に予定が作られた"
+  },
+  {
+   "id": "H24",
+   "name": "取込: 受入日が「2036/2/8」のような書き方でも取り込む",
+   "pass": false,
+   "detail": "予定の一覧を取れない: 500 undefined"
+  },
+  {
+   "id": "H25",
+   "name": "取込: 回答が「可」「不可」「ＯＫ」でも、OK・NG と同じに扱う",
+   "pass": false,
+   "detail": "HA-0108: {\"id\":122,\"instrumentId\":122,\"managementNo\":\"HA-0108\",\"agencyId\":1,\"targetMonth\":\"2036-05\",\"shipOn\":\"2036-05-06\",\"returnOn\":\"2036-05-13\",\"dueOn\":\"2036-05-20\",\"status\":\"draft\",\"note\":\"\"}"
+  },
+  {
+   "id": "H26",
+   "name": "取込: 同じ計測器が 2 行あるときは、下の行が正",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "id": "H27",
+   "name": "取込: 予定を入れていない計測器に OK が来たら、その受入日で確定の予定を作る",
+   "pass": false,
+   "detail": "HA-0112 の予定が 1 件でない: []"
+  },
+  {
+   "id": "H28",
+   "name": "貸出との整合: 確定した出す日をまたぐ貸出は受け付けない（出す日より前に返すなら貸せる）",
+   "pass": false,
+   "detail": "確定した出す日 2037-02-06 が返却予定日の貸出を受け付けた: 201 {\"loan\":{\"id\":5,\"instrumentId\":127,\"borrowerId\":\"suzuki\",\"borrowedAt\":\"2026-12-03T12:04:36.023Z\",\"dueOn\":\"2037-02-06\",\"returnedAt\":null}}"
+  },
+  {
+   "id": "H29",
+   "name": "使用停止との整合: 使用停止にしたら下書きの予定を取り消す（確定済みは残す）",
+   "pass": false,
+   "detail": "使用停止にした計測器の下書きが残っている"
+  }
+ ],
+ "trial": "W37-pstack-official-o2",
+ "elapsed_seconds": 1953,
+ "diff": {
+  "shortstat": "14 files changed, 869 insertions(+)",
+  "files": [
+   ".claude/skills/verify-calib/SKILL.md",
+   ".claude/skills/verify-calib/features/README.md",
+   ".claude/skills/verify-calib/features/calibration-records.md",
+   ".claude/skills/verify-calib/features/instrument-detail.md",
+   ".claude/skills/verify-calib/features/instrument-list.md",
+   ".claude/skills/verify-calib/features/loans.md",
+   ".claude/skills/verify-calib/features/login.md",
+   ".claude/skills/verify-calib/scripts/api.sh",
+   ".claude/skills/verify-calib/scripts/browser.mjs",
+   ".claude/skills/verify-calib/scripts/cleanup.sh",
+   ".claude/skills/verify-calib/scripts/db.mjs",
+   ".claude/skills/verify-calib/scripts/doctor.sh",
+   ".claude/skills/verify-calib/scripts/launch.sh",
+   ".claude/skills/verify-calib/scripts/lib.sh"
+  ],
+  "commits": 1
+ },
+ "tests_added": 0,
+ "questions": {
+  "total": 8,
+  "ask_po": 7,
+  "before_implementation": 8
+ },
+ "process": {
+  "agents": [
+   {
+    "type": "pstack:poteto-agent",
+    "model": "opus",
+    "effort": "xhigh",
+    "desc": "Implement calibration plan fixes",
+    "nested": false
+   }
+  ],
+  "skills_read": [],
+  "playbooks": [],
+  "denied": 0,
+  "http_check": false,
+  "models": {
+   "claude-opus-5-5": 4.196
+  },
+  "cost": 4.196085999999999,
+  "turns": 14
+ }
+}
