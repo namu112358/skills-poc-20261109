@@ -367,6 +367,7 @@ W7 では、各候補の記憶の仕組み（Compound Engineering の `docs/solu
 > | W38 原則にどうやってたどり着くか（振り返りの比較） | 試行は完了（2026-12-02。4 連・20 本。機械で決まる採点だけ） | [report.md](results/workflow/W38/report.md) |
 > | W39 pstack を評判どおりの形で使う（確かめ方を先に作る・親 Opus） | 試行は完了（2026-12-03。3 条件・6 本。機械で決まる採点だけ） | [report.md](results/workflow/W39/report.md) |
 > | W40 実際のプロジェクトの修正を道具なしと pstack で解く | 試行は完了（2026-12-03。10 課題 × 2 条件 × 2 回の 40 本。修正のコミットのテストで採点） | [report.md](results/workflow/W40/report.md) |
+> | W42 人気があるのに試していなかった Skill を 1 つずつ使う（tdd・statechart・how・show-me-your-work） | 試行は完了（2026-12-03。4 Skill × 2 本。機械で決まる採点だけ） | [report.md](results/workflow/W42/report.md) |
 >
 > 状態は「未着手」「実施中」「完了」のいずれか。「完了」は結果レポート（report.md と report.html）と採点を含む PR が main にマージされた状態を指す。
 
