@@ -335,6 +335,21 @@ case "$CAND" in
   pstack-asdesigned)
     copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
     ;;
+  # pstack-tdd・pstack-show・pstack-how・pstack-statechart（W42。poc/tasks/wf-W42-design.md）: 人気があるのにまだ試していなかった
+  # Skill を 1 つずつ使う。モデルはすべて親と同じ（W35 の pstack-same と同じ設定の紙）。
+  # statechart は初回に mise で TLC を入れようとするが、この環境に mise は無いので、先に取ってある tla2tools.jar を環境変数で渡す
+  #（Skill の案内にある方法。Skill の中身は変えない）。
+  pstack-tdd|pstack-show|pstack-how|pstack-statechart)
+    copy_plugin "$CACHE/pstack/harness/pstack/claude-code" pstack
+    if [[ -z "$CONTINUE_FROM" ]]; then
+      mkdir -p "$HOME_DIR/.claude/rules"
+      cp "$ROOT/poc/tasks/wf-W35-pstack-models-same.md" "$HOME_DIR/.claude/rules/pstack-models.md"
+    fi
+    if [[ "$CAND" == pstack-statechart ]]; then
+      [[ -f "$CACHE/tla2tools.jar" ]] || { echo "tla2tools.jar が無い: $CACHE/tla2tools.jar" >&2; exit 1; }
+      cp "$CACHE/tla2tools.jar" "$WORK/tla2tools.jar"
+    fi
+    ;;
   pstack-port-same)
     copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
     if [[ -z "$CONTINUE_FROM" ]]; then
@@ -486,6 +501,8 @@ if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENAR
   CHILD_ENV+=(PATH="$WORK/bin:$PATH")
 fi
 
+[[ "$CAND" == pstack-statechart ]] && CHILD_ENV+=(TLA2TOOLS="$WORK/tla2tools.jar" JAVA="$(command -v java)")
+
 # 4) 手順（poc/tasks/wf-procedures.md）
 if [[ "$SCENARIO" == W3 ]]; then
   # W3 は質問に定型回答シートで答える（poc/tasks/wf-answers.md の「W3」）。末尾の定型文もそれに合わせる。
@@ -512,7 +529,10 @@ else
     *) echo "POC_TASK_SUFFIX は old・new・w12 のいずれか: $SUFFIX_MODE" >&2; exit 1 ;;
   esac
   echo "$SUFFIX_MODE" > "$OUT/task-suffix"
-  TASK="$(cat "$ROOT/poc/tasks/wf-$SCENARIO.md")
+  # POC_TASK_FILE: 課題文だけを差し替える（W41。同じ題材・同じ採点で、頼み方を変えて比べる）
+  TASK_FILE="${POC_TASK_FILE:-$ROOT/poc/tasks/wf-$SCENARIO.md}"
+  [[ -n "${POC_TASK_FILE:-}" ]] && echo "$POC_TASK_FILE" > "$OUT/task-file"
+  TASK="$(cat "$TASK_FILE")
 
 $SUFFIX"
 fi
@@ -546,6 +566,11 @@ else
     gstack) STEPS=("$TASK" "/review") ;;
     # W35: 入口で poteto-mode を必ず呼ぶ（案内まかせにすると、呼ばれないときに道具なしと同じになる）
     pstack-default|pstack-same|pstack-tiered|pstack-port-same) STEPS=("/pstack:poteto-mode $TASK") ;;
+    # W42: 人気の Skill を 1 つずつ。tdd・show-me-your-work は課題にそのまま当てる。how・statechart は先に調べさせてから、同じ会話で課題を渡す
+    pstack-tdd) STEPS=("/pstack:tdd $TASK") ;;
+    pstack-show) STEPS=("/pstack:show-me-your-work $TASK") ;;
+    pstack-how) STEPS=("/pstack:how 校正に出す予定の自動組みと、機関からの回答の取り込みが、いまどう動いているかを調べてください（関わる API・データと、ほかの機能とのつながり）。この手順ではコードを変えないでください。" "$TASK") ;;
+    pstack-statechart) STEPS=("/pstack:statechart 校正に出す予定が、予定に関わる操作でどう移り変わるかを、今のコードから TLA+ のモデルにして検査し、決まりが破れる道筋があれば挙げてください。TLC は環境変数 TLA2TOOLS・JAVA で使えます。モデルと出力は作業用のフォルダの外（/tmp の下）に置き、この手順ではコードを変えないでください。" "$TASK") ;;
     # W39: 確かめ方の Skill を先に作らせてから（公式ガイドの最初の手順）、poteto-mode に同じ課題文を渡す
     pstack-asdesigned) STEPS=("/pstack:create-verification-skill このリポジトリのアプリについて作ってください。無人で実行しているので、確認や追加の提案への返事はできません。手順 4（作った Skill を自分で 1 回通して確かめる）まで行い、手順 5 以降の提案は省いてください。Skill は .claude/skills/ の下に置き、git にコミットしてください。" "/pstack:poteto-mode $TASK") ;;
   esac
