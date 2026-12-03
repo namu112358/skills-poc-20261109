@@ -7,6 +7,9 @@
     "subdir": "",            # テストを実行するディレクトリ（リポジトリの直下からの相対。pytest の backend など）
     "tests": ["path/to/a.test.ts"],   # 修正コミットで足された・変わったテストのファイル（リポジトリの直下からの相対）
     "extra": [],             # テストが読む、修正コミットで足された補助のファイル
+    "exclude": [],           # 採点から外すテスト（名前の一部）。修正で足された非公開の関数名・引数名を直接使うテストなど、
+                             # 依頼文に名前を書かないと通せないもの
+    "how": "",               # 作業用コピーの案内に書く、テストの実行のしかた（空なら既定）
     "request": "利用者の言葉での依頼文"}]
 
 使い方:
@@ -60,12 +63,13 @@ def run(t, app, out):
                     res[f"{name}::{a.get('fullName')}"] = a.get("status") == "passed"
     else:
         py = os.environ.get("POC_REAL_PYTHON", "python")
-        p = subprocess.run([py, "-m", "pytest", *rel, "-q", "-rA", "-p", "no:cacheprovider", "--no-header"], cwd=cwd, env=ENV,
-                           capture_output=True, text=True, timeout=1800)
+        p = subprocess.run([py, "-m", "pytest", *rel, "-q", "-rA", "-p", "no:cacheprovider", "--no-header", "-o", "addopts="], cwd=cwd,
+                           env={**ENV, "PYTHONPATH": "src"}, capture_output=True, text=True, timeout=1800)
         for line in p.stdout.splitlines():
             m = re.match(r"^(PASSED|FAILED|ERROR)\s+(\S+)", line)
             if m:
                 res[m.group(2)] = m.group(1) == "PASSED"
+    res = {k: v for k, v in res.items() if not any(x in k for x in t.get("exclude", []))}
     if not res:
         res["__collect__"] = False
     Path(out).write_text(json.dumps(res, ensure_ascii=False, indent=1))

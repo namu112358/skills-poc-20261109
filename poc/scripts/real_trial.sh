@@ -25,7 +25,8 @@ echo "$MODEL" > "$OUT/model"; echo "$WORK" > "$OUT/workdir"
 # 1) 修正の 1 つ前の状態（履歴なし）
 git -C "$REPO" archive "$PARENT" | tar -x -C "$APP"
 for f in .claude .github CLAUDE.md AGENTS.md .mcp.json; do [[ -e "$APP/$f" ]] && mv "$APP/$f" "$WORK/removed-$(basename "$f")"; done
-if [[ "$KIND" == vitest ]]; then HOW='テストは `pnpm vitest run <テストのファイル>` で実行できます。'; else HOW="テストは \`${SUB:+cd $SUB && }python -m pytest <テストのファイル> -q\` で実行できます（仮想環境は有効になっています）。"; fi
+HOW_SET="$(T get "$TASK_ID" how)"
+if [[ -n "$HOW_SET" ]]; then HOW="$HOW_SET"; elif [[ "$KIND" == vitest ]]; then HOW='テストは `pnpm vitest run <テストのファイル>` で実行できます。'; else HOW="テストは \`${SUB:+cd $SUB && }python -m pytest <テストのファイル> -q\` で実行できます（仮想環境は有効になっています）。"; fi
 cat > "$APP/CLAUDE.md" <<MD
 # このリポジトリについて
 
