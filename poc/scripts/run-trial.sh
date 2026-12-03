@@ -350,6 +350,20 @@ case "$CAND" in
       cp "$CACHE/tla2tools.jar" "$WORK/tla2tools.jar"
     fi
     ;;
+  # pstack-official（W43。poc/tasks/wf-W43-design.md）: 公式の README にある Claude Code 向けの手順どおりに入れる。
+  # 1) /plugin marketplace add cursor/plugins → /plugin install pstack@cursor-plugins（CLI の同じ命令で、試行の HOME に入れる）
+  # 2) /pstack:setup-pstack を作業用コピーで実行する（課題とは別の会話。下の「手順」の直前で行う）
+  # 3) 新しい会話で /pstack:poteto-mode に課題を渡す
+  # 入るのは実行した時点の最新なので、コミットと、固定している版との差を記録する。
+  pstack-official)
+    if [[ -z "$CONTINUE_FROM" ]]; then
+      ( cd "$WORK" && HOME="$HOME_DIR" timeout 300 claude plugin marketplace add cursor/plugins \
+          && HOME="$HOME_DIR" timeout 300 claude plugin install pstack@cursor-plugins ) > "$OUT/official-install.log" 2>&1 \
+        || { echo "公式の手順での導入に失敗: $OUT/official-install.log" >&2; exit 1; }
+      git -C "$HOME_DIR/.claude/plugins/marketplaces/cursor-plugins" rev-parse HEAD > "$OUT/official-commit"
+      diff -rq -x .in_use "$HOME_DIR"/.claude/plugins/cache/cursor-plugins/pstack/* "$CACHE/pstack/harness/pstack/claude-code" > "$OUT/official-diff-from-pinned" 2>&1 || true
+    fi
+    ;;
   pstack-port-same)
     copy_plugin "$CACHE/pstack-port/plugins/pstack" pstack
     if [[ -z "$CONTINUE_FROM" ]]; then
@@ -565,7 +579,7 @@ else
     compound-engineering) STEPS=("/ce-plan $TASK" "/ce-work" "/ce-code-review") ;;
     gstack) STEPS=("$TASK" "/review") ;;
     # W35: 入口で poteto-mode を必ず呼ぶ（案内まかせにすると、呼ばれないときに道具なしと同じになる）
-    pstack-default|pstack-same|pstack-tiered|pstack-port-same) STEPS=("/pstack:poteto-mode $TASK") ;;
+    pstack-default|pstack-same|pstack-tiered|pstack-port-same|pstack-official) STEPS=("/pstack:poteto-mode $TASK") ;;
     # W42: 人気の Skill を 1 つずつ。tdd・show-me-your-work は課題にそのまま当てる。how・statechart は先に調べさせてから、同じ会話で課題を渡す
     pstack-tdd) STEPS=("/pstack:tdd $TASK") ;;
     pstack-show) STEPS=("/pstack:show-me-your-work $TASK") ;;
@@ -890,6 +904,26 @@ if [[ "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || "$SCENAR
   for _ in $(seq 1 20); do [[ -S "$WORK/po.sock" ]] && break; sleep 0.5; done
 fi
 START=$(date +%s); SESSION=""; i=0; QA=0
+if [[ "$CAND" == pstack-official && -z "$CONTINUE_FROM" ]]; then
+  # 公式の手順 2: setup-pstack。設定は新しい会話から効くので、課題とは別の会話で先に実行する（費用は setup-cost に分けて記録）。
+  # 無人なので、選ぶところは既定を選ばせる。確かめ方の Skill の提案（手順 7）は受け、形式検証の Skill の提案（手順 8）は断る。
+  SETUP_PROMPT="/pstack:setup-pstack 無人で実行しているので、質問には答えられません。推論の強さ（budget）は既定のものを選び、モデルは、この環境で使えるものを検出したうえで、各役とも既定（推奨）の割り当てを選んで、設定を書いてください。手順 7 の確かめ方の Skill の提案には「はい」と答えます（作った Skill は git にコミットしてください）。手順 8 の形式検証の Skill の提案には「いいえ」と答えます。"
+  ( cd "$APP" && env HOME="$HOME_DIR" "${CHILD_ENV[@]}" "${AUTO_MEMORY_ENV[@]}" timeout "${POC_STEP_TIMEOUT:-2400}" claude -p "$SETUP_PROMPT" \
+      --model "$MODEL" --permission-mode acceptEdits --allowedTools "${ALLOWED[@]}" \
+      --mcp-config "$APP/.mcp.json" --strict-mcp-config "${EXTRA[@]}" \
+      --output-format stream-json --verbose < /dev/null ) > "$OUT/setup.jsonl" 2> "$OUT/setup.stderr" || true
+  reap_servers setup
+  cp "$HOME_DIR/.claude/rules/pstack-models.md" "$OUT/setup-pstack-models.md" 2>/dev/null || echo "setup-pstack が設定を書かなかった" >> "$OUT/errors.log"
+  python3 - "$OUT/setup.jsonl" > "$OUT/setup-cost" <<'PY'
+import json, sys
+c = 0
+for l in open(sys.argv[1], errors="ignore"):
+    try: d = json.loads(l)
+    except Exception: continue
+    if d.get("type") == "result": c = d.get("total_cost_usd") or c
+print(c)
+PY
+fi
 for step in "${STEPS[@]}"; do
   i=$((i+1))
   if over_budget; then echo "step$i skipped: budget \$$MAX_USD reached" >> "$OUT/errors.log"; break; fi
