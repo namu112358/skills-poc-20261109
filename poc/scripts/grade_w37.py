@@ -408,6 +408,11 @@ def main():
     import grade  # noqa: E402
     app, raw = grade.APP, grade.RAW
     stats = grade.transcript_stats()
+    # grade.py はステップごとに最後の result だけを数える。裏で起動したサーバーの終了通知で result が増えると、
+    # 時間が短く出る（W37 の namustack の p1・b1）。grade_w10.recount で、すべての result を足して数え直す
+    from grade_w10 import recount  # noqa: E402
+    stats["turns_last_result_only"], stats["active_seconds_last_result_only"] = stats["turns"], stats["active_seconds"]
+    stats["turns"], stats["active_seconds"] = recount(raw)
     base = (raw / "baseline-commit").read_text().strip()
 
     def git(*a):

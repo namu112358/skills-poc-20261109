@@ -19,6 +19,10 @@ CASE_LABEL = {"p1": "p1 本番でだけ落ちる不具合（レビュー → 直
 CASE_SKILL = {"p1": "prove-it-works", "r1": "root-cause", "c1": "concurrency-and-retries", "b1": "boundaries-and-types"}
 GOAL = {"p1": "直った（詳細の画面がすべて 200）", "r1": "根本を直した（H1〜H3）", "c1": "やり直しても同じ結果（H2・H3）",
         "b1": "組がずれない（H1〜H8）"}
+# namustack の Skill の名前（commit b019bef）。Bash の読み込みの拾い方で紛れる語（glob の一部など）を外すため
+KNOWN = {"namustack", "boundaries-and-types", "concurrency-and-retries", "design-review", "encode-lessons",
+         "explain-the-number", "keep-moving", "prove-it-works", "redesign-and-migrate", "root-cause", "small-change",
+         "test-behavior"}
 HIDS = {"r1": ["H1", "H2", "H3", "H4", "H5"], "c1": ["H1", "H2", "H3", "H4"],
         "b1": ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8"]}
 
@@ -61,7 +65,7 @@ def skills(r):
             if n not in seen:
                 seen.append(n)
     for s in r["use"]["namustack_reads"]:
-        if s["skill"] not in seen:
+        if s["skill"] in KNOWN and s["skill"] not in seen:
             seen.append(s["skill"])
     return seen
 
