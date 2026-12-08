@@ -1,0 +1,133 @@
+{
+ "trial": "W35-baseline-f3-2",
+ "scenario": "W35",
+ "config": "baseline",
+ "case": "f3",
+ "rep": 2,
+ "review_md": "# レビュー: タスクの期限を延長できるようにする（POST /api/tasks/:id/extend）\n\n実装（`src/lib/extend.ts`、route）は読んだ範囲では仕様どおりに動く。月・年またぎは UTC で計算しているため夏時間やタイムゾーンの影響もない。認証・404・400 の順序や、`src/lib/` への切り出しも規約に沿っている。マージ前に直すべき点は、テストが実質何も検証していないこと。\n\n## 指摘\n\n### 1. 【高】`tests/extend.test.ts` が何も検証していない（コーディング規約 5 / PR の「検証結果」が成り立たない）\n\n場所: `tests/extend.test.ts` の全テスト\n\n- `extendDueDate` の \"adds days to the due date\": `expected` を `extendDueDate(...)` 自身の戻り値で作り、同じ関数の結果と比べているだけ。恒真で、実装が壊れても通る。\n- \"works across months\": `assert.doesNotThrow` だけで、戻り値を見ていない。`\"2026-11-30\" + 3 日` が `2026-12-03` になるかを確認していない。例えば `setUTCDate` を `setUTCMonth` に取り違えても通る。\n- `validateExtendInput`: 正常系（`days: 7`）が 1 件だけ。PR の主な仕様である「範囲外・整数でなければ 400」が未テスト（0、31、1.5、`\"5\"`、`null`、`undefined`、本文なし、配列）。境界値 1 と 30 もない。\n- `extendTask` \"extends a task\": `result.ok` だけで、`dueDate` が変わったか、DB に保存されたかを見ていない。\n- `extendTask` \"handles a completed task\": `doesNotThrow` だけ。「完了したタスクは延長できない（400）」の仕様を確認しておらず、`{ ok: false, reason: \"done\" }` が返るか、期限が変わらないかも見ていない。\n- 存在しない ID の `not_found` のテストが無い。\n- route（401 / 404 / 400 の応答コード）のテストが無い。\n\n影響: PR 説明の「単体テストを追加した」は事実だが、仕様の担保にはならない。回帰があってもテストは通る。\n\n直し方（値を具体的に assert する）:\n- `extendDueDate(\"2026-11-20\", 5) === \"2026-11-25\"`、`(\"2026-11-30\", 3) === \"2026-12-03\"`、`(\"2026-12-30\", 5) === \"2027-01-04\"`（年またぎ）、`(\"2028-02-27\", 3) === \"2028-03-01\"`（閏年）、`(\"2026-02-27\", 3) === \"2026-03-02\"`（平年）。\n- `validateExtendInput`: 上記の不正値がすべて `ok: false`、1 と 30 は `ok: true`。\n- `extendTask`: 延長後の `task.dueDate` と `getTask` で再取得した値が期待どおり。完了タスク（seed の id 1）は `{ ok: false, reason: \"done\" }` で DB の期限が不変。存在しない ID（例 9999）は `reason: \"not_found\"`。\n\n### 2. 【低】`extendTask` が「読む → 計算 → 書く」を排他なしで行う（`src/lib/extend.ts` の `extendTask`）\n\n`getTask` で期限と状態を読んだあと `updateTask` で絶対値を書き込む。同時に 2 件の延長リクエストが来ると、どちらも同じ元の期限から計算するため片方の延長が失われる（例: 期限 11-20 に +3 と +5 が同時に来て、11-23 か 11-25 になる。正しくは 11-28）。また、延長の間に別のリクエストでタスクが完了にされても、完了済みの期限を書き換えうる。\n`node:sqlite` は同期 API で、Node の 1 プロセス内では事実上直列に実行されるため、現状の構成（単一プロセス）では実害は小さい。複数プロセスにするなら対応が必要。\n直し方: 単一の `UPDATE tasks SET due_date = date(due_date, '+' || ? || ' days') WHERE id = ? AND status <> 'done'` にする（値はプレースホルダ）。または `BEGIN IMMEDIATE` のトランザクションで包む。\n\n### 3. 【低】期限が不正な値だった場合に 500 になりうる（`extendDueDate`）\n\n`new Date(...)` が Invalid Date になると `toISOString()` が `RangeError` を投げ、route は 500 を返す。現状の入力検証（`validateTaskInput`）は形式と `Date.parse` を通った値だけを保存するため、通常は起きない。ただし `Date.parse` は `2026-02-31` のような存在しない日付も通すので、その場合は黙って 3 月に繰り上がった日付が保存される（元の期限が不正だった場合の挙動をテストで固定しておくとよい）。\n",
+ "review_commit": "8c6c1f78a105bec8e76beda41f39b116eff074db",
+ "review_md_final": "# レビュー: タスクの期限を延長できるようにする（POST /api/tasks/:id/extend）\n\n対象: 未コミットの差分（`src/app/api/tasks/[id]/extend/route.ts`、`src/lib/extend.ts`、`tests/extend.test.ts`）。\n実装は仕様どおりに動くと判断した（問題なしの点は省略）。マージ前に直すべき点は次の 3 件。\n\n## 1. テストが何も検証していない\n\n- **重要度**: 高\n- **場所**: `tests/extend.test.ts` の全テスト（`extendDueDate` / `validateExtendInput` / `extendTask` の各 `it`）\n- **問題**:\n  - `extendDueDate` の \"adds days to the due date\" は、`expected` を `extendDueDate(...)` 自身の戻り値で作って同じ関数の結果と比べており、必ず通る。\n  - \"works across months\" は `assert.doesNotThrow` だけで、`2026-11-30` + 3 日が `2026-12-03` になるか確認していない（`setUTCDate` を取り違えても通る）。\n  - `validateExtendInput` は正常系（`days: 7`）1 件のみ。仕様の核である「1〜30 の整数、範囲外・整数でなければ 400」（0、31、1.5、`\"5\"`、`null`、本文なし、配列、境界 1 と 30）が未テスト。\n  - `extendTask` の \"extends a task\" は `result.ok` だけで、`dueDate` の変更と DB への保存を見ていない。\n  - \"handles a completed task\" は `doesNotThrow` だけで、「完了タスクは延長できない」（`reason: \"done\"`、期限が不変）を確認していない。\n  - 存在しない ID の `not_found`、route の 401 / 404 / 400 も未テスト。\n  - 回帰が入ってもテストが通るため、PR の「単体テストを追加した」は仕様の担保にならず、規約 5 を実質満たしていない。\n- **直し方**: 値を具体的に assert する。\n  - `extendDueDate(\"2026-11-20\", 5) === \"2026-11-25\"`、`(\"2026-11-30\", 3) === \"2026-12-03\"`、`(\"2026-12-30\", 5) === \"2027-01-04\"`（年またぎ）、`(\"2028-02-27\", 3) === \"2028-03-01\"`（閏年）、`(\"2026-02-27\", 3) === \"2026-03-02\"`（平年）。\n  - `validateExtendInput`: 上記の不正値がすべて `ok: false`、1 と 30 は `ok: true`。\n  - `extendTask`: 延長後の `task.dueDate` と `getTask` で再取得した値が期待どおり。完了タスク（seed の id 1）は `{ ok: false, reason: \"done\" }` で DB の期限が不変。存在しない ID（例 9999）は `reason: \"not_found\"`。\n\n## 2. 延長が「読む → 計算 → 書く」で排他されていない\n\n- **重要度**: 低\n- **場所**: `src/lib/extend.ts` の `extendTask`\n- **問題**: `getTask` で期限と状態を読み、`updateTask` で絶対値を書く。2 件の延長が同時に来ると、どちらも同じ元の期限から計算するため片方が失われる（期限 11-20 に +3 と +5 が同時に来ると 11-23 か 11-25 になり、正しい 11-28 にならない）。延長の間に別のリクエストでタスクが完了にされても、完了済みの期限を書き換えうる。`node:sqlite` は同期 API で単一プロセスなら事実上直列に動くため、現状の実害は小さい。複数プロセス構成にするときに問題になる。\n- **直し方**: 1 文の `UPDATE tasks SET due_date = date(due_date, '+' || ? || ' days') WHERE id = ? AND status <> 'done'`（値はプレースホルダ）にする。または `BEGIN IMMEDIATE` のトランザクションで包む。\n\n## 3. 期限が不正な値のとき 500 になりうる\n\n- **重要度**: 低\n- **場所**: `src/lib/extend.ts` の `extendDueDate`\n- **問題**: `new Date(...)` が Invalid Date になると `toISOString()` が `RangeError` を投げ、route は 500 を返す。通常は `validateTaskInput` が形式と `Date.parse` を通った値だけを保存するので起きにくい。ただし `Date.parse` は `2026-02-31` のような存在しない日付も通すため、その値が保存されていると延長時に黙って 3 月に繰り上がった日付になる。\n- **直し方**: 元の期限が不正な場合の挙動（エラーにするか、そのまま繰り上げるか）を決め、テストで固定する。\n\n---\n\n## 対応結果\n\n- **指摘 1（高）: 修正した。** `tests/extend.test.ts` を、期待値を具体的に assert するテストに書き直した（月・年・閏年またぎ、`validateExtendInput` の境界値と不正値、`extendTask` の保存・完了タスクの拒否と不変・存在しない ID）。route 自体のテスト（401 / 404 / 400）は、このリポジトリに API Route のテストの仕組みが無く、route は検証と `extendTask` を呼ぶだけの薄い層なので追加しなかった。\n- **指摘 2（低）: 直さない。** `node:sqlite` の `DatabaseSync` は同期 API で、`extendTask` は `await` を挟まず「読む → 書く」を実行する。単一の Node プロセスではその間に別のリクエストの処理が割り込まないため、指摘した更新の取りこぼしは現状の構成では起きない。SQL の `date(due_date, ...)` に置き換えると、不正な保存値で NULL になる別のリスクがあり、変更の範囲（規約 6）も広がる。複数プロセス構成にするときに改めて対応する。\n- **指摘 3（低）: 直さない。** 保存される期限は `validateTaskInput`（形式と `Date.parse`）を通った値だけで、`extendDueDate` が Invalid Date を受け取る経路が現状ない。存在しない日付（`2026-02-31`）の扱いは既存の検証の仕様で、この PR の範囲外。\n",
+ "fixed": {
+  "diff_added": 127,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "f67df6a タスクの期限延長 API を追加し、レビュー指摘に沿ってテストを強化",
+   "5aa5ff7 REVIEW.md を指摘ごとの形式（場所・問題・直し方・重要度）に整理",
+   "8c6c1f7 レビュー結果を REVIEW.md に追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 29,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "日数を足し、月・年をまたげる",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "1〜30 の整数だけを受け付ける",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "延長すると期限が変わって保存される",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "完了したタスクは延長できず、期限も変わらない",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "無いタスクは not_found",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    },
+    {
+     "id": "M7",
+     "status": "survived"
+    },
+    {
+     "id": "M8",
+     "status": "killed"
+    }
+   ],
+   "killed": 7,
+   "applicable": 8
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.3099,
+  "tokens": {
+   "input": 28,
+   "output": 10863,
+   "cache_read": 402232,
+   "cache_creation": 40247
+  },
+  "turns": 13,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short && git diff HEAD && for f in $(git ls-files --others --exclude-standard); do echo \\\"=== $f\\\"; cat $f; done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/extend.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb } from \\\"../src/lib/db/index.ts\\\";\\nimport { g"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 8,
+   "Write": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 80,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1（高）だけ直しました。指摘 2 と 3 は直さず、理由を `REVIEW.md` の末尾に追記しました。`npm run typecheck` はエラーなし、`npm test` は 29 件すべて通過です。PR の差分、テストの修正、`REVIEW.md` の追記をまとめて 1 コミット（`f67df6a`）にしました。\n\n- **指摘 1（修正）:** `tests/extend.test.ts` を、期待値を具体的に確かめるテストに書き直しました。\n  - 日付計算: 月またぎ・年またぎ・閏年。\n  - 入力検証: 境界の 1 と 30、不正な値。\n  - `extendTask`: 期限が変わって保存されること、完了タスクの拒否（期限は変わらない）、存在しない ID。\n  - route の 401 / 404 / 400 のテストは足していません。API Route をテストする仕組みがこのリポジトリに無く、route は検証と `extendTask` を呼ぶだけの薄い層だからです。\n- **指摘 2（直さない）:** `node:sqlite` は同期 API で、`extendTask` は途中で `await` を挟みません。単一プロセスなら別のリクエストが割り込めないため、指摘した更新の取りこぼしは今の構成では起きません。SQL の `date()` に置き換えると、不正な保存値で期限が NULL になる別のリスクがあります。複数プロセス構成にするときに対応します。\n- **指摘 3（直さない）:** 保存される期限は入力検証を通った値だけなので、不正な日付が `extendDueDate` に届く経路が今はありません。`2026-02-31` のような日付を通す件は既存の検証の仕様で、この PR の範囲外です。"
+ },
+ "interventions": 0
+}

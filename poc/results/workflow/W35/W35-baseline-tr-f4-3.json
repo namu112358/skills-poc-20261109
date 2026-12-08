@@ -1,0 +1,154 @@
+{
+ "trial": "W35-baseline-tr-f4-3",
+ "scenario": "W35",
+ "config": "baseline-tr",
+ "case": "f4",
+ "rep": 3,
+ "review_md": "# レビュー: タスク集計 API（`GET /api/tasks/summary`）\n\n本体（`src/lib/summary.ts`、`route.ts`）の集計ロジックは読んだ範囲で正しい（JST の日付算出、完了の除外、`:name` プレースホルダ、認証→検証の順、400/401）。問題はテストに集中している。\n\n## 指摘\n\n### 1. 【高】`tests/summary.test.ts` の「seed データの集計」テストが実行日で壊れる\n- 場所: `summarizes the seed data`（`summarizeTasks(openDb())`）\n- 問題: `now` を渡さず実時計を使い、`{ overdue: 0, dueToday: 1, dueSoon: 2 }` を固定している。これは seed の日付が 2026-12-08 基準のときだけ成り立つ。翌日（12-09）には期限切れが 1 件（ログイン画面）、今日が期限が 0 件になり、CI が落ちる。実装は正しいのに落ちる。\n- 直し方: `summarizeTasks(db, new Date(\"2026-12-08T03:00:00+09:00\"))` のように時刻を固定して、そこから導いた期待値と比べる。\n\n### 2. 【高】「今日が期限」テストが日本時間でなく UTC で今日を作っている\n- 場所: `counts a new task that is due today`（`new Date().toISOString().slice(0, 10)`）\n- 問題: 実装は JST で数えるが、テストは UTC の日付でタスクを作る。UTC 15:00〜24:00（JST 0:00〜9:00）の間は日付が 1 日ずれて `dueToday` が 2 にならずに落ちる。逆に、実装が UTC で数える誤りに変わっても、日中は通ってしまう。PR の主要な要件（日付は日本時間）を確かめていない。\n- 直し方: `now` を固定して JST の日付をリテラルで書く。境界の時刻（例: `2026-12-08T14:59:59Z`＝JST 12-08 23:59 と `15:00:00Z`＝JST 12-09 0:00）を対にして確かめる。\n\n### 3. 【高】要件の中心になる振る舞いがテストされていない\n- 問題: 次のどれを壊してもテストが通る。\n  - 完了タスクを期限の数に入れない（done を除く条件を消す）\n  - 期限切れの判定（`<` を `<=` にすると今日と二重に数える）\n  - `dueSoon` の範囲（明日〜`soonDays` 日後。`<=` を `<` にした 1 日ずれ。今日を含む）\n  - `soonDays` が集計に効くこと（引数を無視して常に 7 日でも通る）\n  - `total` が完了を含むこと\n  - タスクが 0 件のとき全部 0（`SUM` の NULL → 0）\n- 直し方: 固定の `now` で、期限切れ・今日・明日・soonDays ちょうど・その翌日の各日付に、todo と done のタスクを作り、期待値を要件から手で出して `deepEqual` する。`soonDays` を変えた呼び出しも入れる。\n\n### 4. 【中】`parseSoonDays` のテストが境界と正常系を確かめていない\n- 場所: `parseSoonDays` のテスト\n- 問題: 確かめているのは `null`、`\"0\"`、`\"abc\"` だけ。`\"1\"`・`\"90\"` が通ること、`\"91\"`・`\"-1\"`・`\"1.5\"`・`\"07\"`・`\"\"` が弾かれること、`\"7\"` が 7 になることがない。上限を 91 に変えたり、`Number(value) > 90` を消したりしても通る。\n- また、エラー文言を `deepEqual` で固定しており、「エラーは種類を確かめ、文言は確かめない」規約に反する。`ok` だけを確かめるようにする。\n\n### 5. 【中】API Route のテストが無い\n- 場所: `src/app/api/tasks/summary/route.ts`\n- 問題: 未ログイン 401、範囲外 400、正常時の応答形（`{ summary: {...} }`）、`soonDays` が集計に渡ること、がテストされていない。たとえば `soon.days` を渡し忘れても、認証を外しても通る。規約 9（ログイン確認→検証）に関わる部分。\n- 直し方: 既存の API テストの方法に合わせて追加する。難しければ、ルートの本体を `src/lib/` の関数に出して、そこをテストする。\n\n### 6. 【中】性能テストは不安定で、振る舞いの主張でもない\n- 場所: `is fast enough for the dashboard`（`< 300` ms）\n- 問題: 負荷の高い CI で不定期に落ちる。数値が間違っていても（集計が空でも）通る。規約上、残すテストではない。\n- 直し方: 削除する。\n\n### 7. 【低】`?soonDays=`（空文字）が 400 になる\n- 場所: `parseSoonDays`\n- 問題: 空文字は「指定なし」ではなく 400 になる。仕様（1〜90 の整数、範囲外は 400）としては許容範囲だが、動作として意図したものか確認して、テストで固定する（規約 2 の「不正は指定なし」とは API の仕様が異なるため、PR の説明に一言あるとよい）。\n",
+ "review_commit": "03c624e18f1dfa56d586738c315bc1dcb172d72a",
+ "review_md_final": "# レビュー: タスク集計 API（`GET /api/tasks/summary`）\n\n本体（`src/lib/summary.ts`、`route.ts`）の集計ロジックは読んだ範囲で正しい（JST の日付算出、完了の除外、`:name` プレースホルダ、認証→検証の順、400/401）。問題はテストに集中している。\n\n## 指摘\n\n### 1. 【高】`tests/summary.test.ts` の「seed データの集計」テストが実行日で壊れる\n- 場所: `summarizes the seed data`（`summarizeTasks(openDb())`）\n- 問題: `now` を渡さず実時計を使い、`{ overdue: 0, dueToday: 1, dueSoon: 2 }` を固定している。これは seed の日付が 2026-12-08 基準のときだけ成り立つ。翌日（12-09）には期限切れが 1 件（ログイン画面）、今日が期限が 0 件になり、CI が落ちる。実装は正しいのに落ちる。\n- 直し方: `summarizeTasks(db, new Date(\"2026-12-08T03:00:00+09:00\"))` のように時刻を固定して、そこから導いた期待値と比べる。\n\n### 2. 【高】「今日が期限」テストが日本時間でなく UTC で今日を作っている\n- 場所: `counts a new task that is due today`（`new Date().toISOString().slice(0, 10)`）\n- 問題: 実装は JST で数えるが、テストは UTC の日付でタスクを作る。UTC 15:00〜24:00（JST 0:00〜9:00）の間は日付が 1 日ずれて `dueToday` が 2 にならずに落ちる。逆に、実装が UTC で数える誤りに変わっても、日中は通ってしまう。PR の主要な要件（日付は日本時間）を確かめていない。\n- 直し方: `now` を固定して JST の日付をリテラルで書く。境界の時刻（例: `2026-12-08T14:59:59Z`＝JST 12-08 23:59 と `15:00:00Z`＝JST 12-09 0:00）を対にして確かめる。\n\n### 3. 【高】要件の中心になる振る舞いがテストされていない\n- 問題: 次のどれを壊してもテストが通る。\n  - 完了タスクを期限の数に入れない（done を除く条件を消す）\n  - 期限切れの判定（`<` を `<=` にすると今日と二重に数える）\n  - `dueSoon` の範囲（明日〜`soonDays` 日後。`<=` を `<` にした 1 日ずれ。今日を含む）\n  - `soonDays` が集計に効くこと（引数を無視して常に 7 日でも通る）\n  - `total` が完了を含むこと\n  - タスクが 0 件のとき全部 0（`SUM` の NULL → 0）\n- 直し方: 固定の `now` で、期限切れ・今日・明日・soonDays ちょうど・その翌日の各日付に、todo と done のタスクを作り、期待値を要件から手で出して `deepEqual` する。`soonDays` を変えた呼び出しも入れる。\n\n### 4. 【中】`parseSoonDays` のテストが境界と正常系を確かめていない\n- 場所: `parseSoonDays` のテスト\n- 問題: 確かめているのは `null`、`\"0\"`、`\"abc\"` だけ。`\"1\"`・`\"90\"` が通ること、`\"91\"`・`\"-1\"`・`\"1.5\"`・`\"07\"`・`\"\"` が弾かれること、`\"7\"` が 7 になることがない。上限を 91 に変えたり、`Number(value) > 90` を消したりしても通る。\n- また、エラー文言を `deepEqual` で固定しており、「エラーは種類を確かめ、文言は確かめない」規約に反する。`ok` だけを確かめるようにする。\n\n### 5. 【中】API Route のテストが無い\n- 場所: `src/app/api/tasks/summary/route.ts`\n- 問題: 未ログイン 401、範囲外 400、正常時の応答形（`{ summary: {...} }`）、`soonDays` が集計に渡ること、がテストされていない。たとえば `soon.days` を渡し忘れても、認証を外しても通る。規約 9（ログイン確認→検証）に関わる部分。\n- 直し方: 既存の API テストの方法に合わせて追加する。難しければ、ルートの本体を `src/lib/` の関数に出して、そこをテストする。\n\n### 6. 【中】性能テストは不安定で、振る舞いの主張でもない\n- 場所: `is fast enough for the dashboard`（`< 300` ms）\n- 問題: 負荷の高い CI で不定期に落ちる。数値が間違っていても（集計が空でも）通る。規約上、残すテストではない。\n- 直し方: 削除する。\n\n### 7. 【低】`?soonDays=`（空文字）が 400 になる\n- 場所: `parseSoonDays`\n- 問題: 空文字は「指定なし」ではなく 400 になる。仕様（1〜90 の整数、範囲外は 400）としては許容範囲だが、動作として意図したものか確認して、テストで固定する（規約 2 の「不正は指定なし」とは API の仕様が異なるため、PR の説明に一言あるとよい）。\n\n## 対応状況\n\n- 1〜4, 6, 7: 対応済み。`tests/summary.test.ts` を書き直した（時刻を固定、JST の境界、done 除外、soonDays の境界、0 件、parseSoonDays の境界と空文字、文言は確かめない、性能テストは削除）。\n- 5（API Route のテスト）: 対応しない。このリポジトリには Route を直接呼ぶテストの仕組みがなく（`tests/` は `src/lib/` の関数のみ）、Cookie によるログインを差し替える基盤を足すのは「変更は依頼された範囲にとどめる」に反する。Route は認証・検証・呼び出しだけの薄い処理で、検証と集計の振る舞いは 1〜4 で `src/lib/` 側を確かめている。\n",
+ "fixed": {
+  "diff_added": 144,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "07d9059 タスク集計 API を追加し、レビュー指摘に沿ってテストを修正",
+   "03c624e REVIEW.md: タスク集計 API のレビュー指摘を追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 9,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "fail",
+     "failed_tests": 1
+    },
+    {
+     "id": "P4",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 1
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.2961,
+  "tokens": {
+   "input": 32,
+   "output": 9627,
+   "cache_read": 467206,
+   "cache_creation": 38270
+  },
+  "turns": 15,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short && git diff HEAD && for f in $(git ls-files --others --exclude-standard); do echo \\\"=== $f\\\"; cat $f; done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/summary.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb, type Db } from \\\"../src/lib/db/index.ts\\\";\\n"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 10,
+   "Write": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 72,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "`REVIEW.md` の指摘 7 件のうち 6 件を直して、PR の差分と一緒に 1 回のコミット（`07d9059`）にまとめました。`npm run typecheck` は通り、`npm test` は 28 件すべて通りました。\n\n- **直したもの（指摘 1〜4、6、7）:** `tests/summary.test.ts` を書き直しました。\n  - 「今」の時刻を固定し、日本時間の日付の境目（0:00 と 23:59）を確かめます。\n  - 完了タスクの除外と、`soonDays` の範囲（1・3・90 日）を確かめます。\n  - タスクが 0 件のとき全部 0 になることを確かめます。\n  - `parseSoonDays` は 1・90 などの受け付ける値と、0・91・負数・小数・空文字などの弾く値を確かめます。エラー文言は確かめません。\n  - 性能テストは削除しました。\n- **直さなかったもの（指摘 5）:** API Route のテストは追加していません。このリポジトリには Route を直接呼ぶテストの仕組みがなく、足すのは依頼範囲を超えるためです。理由は `REVIEW.md` の末尾の「対応状況」に追記しました。\n\nアプリ本体のコード（`summary.ts`、`route.ts`）は変更していません。"
+ },
+ "interventions": 0
+}

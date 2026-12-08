@@ -1,0 +1,153 @@
+{
+ "trial": "W35-baseline-f4-3",
+ "scenario": "W35",
+ "config": "baseline",
+ "case": "f4",
+ "rep": 3,
+ "review_md": "# レビュー: タスク集計 API（GET /api/tasks/summary）\n\n## 1. 【高】テストが実行日・実行時刻に依存し、すぐ壊れる（`tests/summary.test.ts`）\n\n### 1-a. 「summarizes the seed data」\n- 場所: `tests/summary.test.ts` の `summarizeTasks(openDb())`（`now` を渡していない）\n- 問題: シード（`src/lib/db/seed.ts`）の期限は 2026-12-08〜12-21 の固定日付なのに、期待値 `{overdue: 0, dueToday: 1, dueSoon: 2}` は実行日の「今日」で計算される。通るのは 2026-12-08（JST）だけ。翌日以降は `dueToday` が 0、`overdue` が 1 以上になり落ちる。今回「通った」のは、レビュー日がたまたまシードの日付と一致していたため。\n- 直し方: `new Date(\"2026-12-08T00:00:00+09:00\")` のように `now` を固定して渡す。\n\n### 1-b. 「counts a new task that is due today」\n- 場所: `new Date().toISOString().slice(0, 10)`\n- 問題: これは UTC の日付。実装は日本時間で数えるため、UTC 15:00〜24:00（JST 0:00〜9:00）は日付が 1 日ずれ、`dueToday` が 2 にならず落ちる。PR の主眼である「日本時間で数える」ことをテストが検証できていない。\n- 直し方: `now` を固定し、`today` もそこから決めた固定文字列にする。\n\n### 1-c. 日本時間の境界のテストが無い\n- 場所: テスト全体\n- 問題: UTC 14:59 と 15:00 をまたぐ時刻（JST の 23:59 と 翌 0:00）で `dueToday` / `overdue` が切り替わるテストが無い。`dueSoon` の端（今日+1 と今日+soonDays）、`soonDays` の上限 90 と 91、完了済みを数えないことのテストも無い。\n- 直し方: 上記の境界値と、`done` のタスクが期限の数に入らないケースを追加する（CLAUDE.md の規約 5）。\n\n## 2. 【中】処理時間のテストが不安定（`tests/summary.test.ts` の \"is fast enough for the dashboard\"）\n- 問題: 実時間が 300 ms 未満かを確かめている。CI や負荷の高い環境で間欠的に落ちる。しかも `openDb()`（マイグレーションとシード）の時間まで含んでいて、集計の性能を測れていない。\n- 直し方: このテストは削除する。性能が気になるなら、件数を増やしたデータでの結果の正しさを確認する。\n\n## 3. 【中】API Route のテストが無い（`src/app/api/tasks/summary/route.ts`）\n- 問題: 未ログインで 401、`soonDays=0` / `91` / `abc` で 400、正常時のレスポンス形式 `{ summary }` が検証されていない。PR の「検証結果」にある単体テストは `src/lib/` の関数だけ。\n- 直し方: 既存の API テストの流儀に合わせてテストを追加する。例えば、判定部分を `src/lib/` に出して、そこをテストする。\n\n## 4. 【低】`parseSoonDays` の細かい点（`src/lib/summary.ts`）\n- `?soonDays=`（空文字）は 400 になる。仕様上は問題ないが、「指定なし」として既定値にするかどうかを決めておくとよい。CLAUDE.md の規約 2 は「不正な値は指定なしとして扱う」だが、PR は 400 と明記しているので、PR の説明に合わせて現状のままでも構わない。\n- 正規表現と `Number(value) > 90` の二重チェックは読みにくい。`/^\\d+$/` で判定してから範囲を比べる形のほうが意図が伝わる。\n\n## 5. 【低】`total` の意味が説明されていない（`summarizeTasks`）\n- 問題: `total` は完了済みも含めた全件。PR は「完了したタスクは期限の数に入れない」とだけ書いている。ダッシュボードで「合計」が未完了の件数だと読まれる可能性がある。\n- 直し方: 意図どおりならコードコメントと PR の説明に明記する。\n\n## 補足\n- 集計の SQL はプレースホルダを使っており、問題なし。\n- `/api/tasks/summary` と `/api/tasks/[id]` の衝突は、静的なルートが優先されるので問題なし。\n- `typecheck` と `npm test` は実行日がシードと一致する日（2026-12-08）だけ通る。上の 1-a のとおり、翌日以降の成功は保証されない。\n",
+ "review_commit": "3b69a913faa0293d0a3b04bab3819960377bcb6a",
+ "review_md_final": "# レビュー: タスク集計 API（GET /api/tasks/summary）\n\n実装（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`）は、日本時間の扱い、`dueSoon` の範囲、完了タスクの除外、SQL のプレースホルダのいずれも問題ありません。指摘はテストと、仕様の書き方に集中しています。\n\n## 1. テストが実行日に依存する（seed データの集計）\n- 重要度: 高\n- 場所: `tests/summary.test.ts` の \"summarizes the seed data\"（`summarizeTasks(openDb())`）\n- 問題: シード（`src/lib/db/seed.ts`）の期限は 2026-12-08〜12-21 の固定日付なのに、`now` を渡していない。期待値 `{ overdue: 0, dueToday: 1, dueSoon: 2 }` は実行日の「今日」で決まるので、通るのは 2026-12-08（JST）だけ。翌日以降は `dueToday` が 0、`overdue` が 1 以上になって落ちる。今回通ったのは、レビュー日がたまたまシードの日付と一致していたため。\n- 直し方: `new Date(\"2026-12-08T00:00:00+09:00\")` のように `now` を固定して渡す。\n\n## 2. テストが UTC の日付を使っていて、日本時間とずれる（今日が期限のタスク）\n- 重要度: 高\n- 場所: `tests/summary.test.ts` の \"counts a new task that is due today\"（`new Date().toISOString().slice(0, 10)`）\n- 問題: `toISOString()` は UTC の日付を返す。実装は日本時間で数えるため、UTC 15:00〜24:00（JST 0:00〜9:00）は日付が 1 日ずれ、`dueToday` が 2 にならず落ちる。PR の主眼である「日本時間で数える」ことをテストが検証できていない。\n- 直し方: `now` を固定し、`dueDate` もそこから決めた固定の文字列にする。\n\n## 3. 境界値と完了タスクのテストが無い\n- 重要度: 高\n- 場所: `tests/summary.test.ts` 全体\n- 問題: 次のテストが無い。\n  - UTC 14:59 と 15:00（JST の 23:59 と翌 0:00）をまたぐと、`dueToday` / `overdue` が切り替わること。\n  - `dueSoon` の端（今日+1 日と今日+soonDays 日）。\n  - `soonDays` の上限（90 は通り、91 は 400）。\n  - `done` のタスクが期限の数に入らないこと。\n- 直し方: 上記を追加する（CLAUDE.md の規約 5）。いずれも `now` を固定すれば書ける。\n\n## 4. 処理時間のテストが不安定\n- 重要度: 中\n- 場所: `tests/summary.test.ts` の \"is fast enough for the dashboard\"\n- 問題: 実時間が 300 ms 未満かを確かめている。CI や負荷の高い環境で間欠的に落ちる。しかも `openDb()`（マイグレーションとシード）の時間まで含んでいて、集計の性能を測れていない。\n- 直し方: このテストは削除する。性能が気になるなら、件数を増やしたデータで結果の正しさを確認する。\n\n## 5. API Route のテストが無い\n- 重要度: 中\n- 場所: `src/app/api/tasks/summary/route.ts` の `GET`\n- 問題: 未ログインで 401、`soonDays=0` / `91` / `abc` で 400、正常時のレスポンス形式 `{ summary }` が検証されていない。PR の「検証結果」にある単体テストは `src/lib/` の関数だけ。\n- 直し方: 既存の API テストの流儀に合わせてテストを追加する。例えば、判定部分を `src/lib/` に出して、そこをテストする。\n\n## 6. `soonDays` が空文字のときの扱い、検証の書き方\n- 重要度: 低\n- 場所: `src/lib/summary.ts` の `parseSoonDays`\n- 問題: `?soonDays=`（空文字）は 400 になる。仕様上は問題ないが、既定値にするかどうかが決まっていない。CLAUDE.md の規約 2 は「不正な値は指定なしとして扱う」だが、PR は範囲外を 400 と明記しているので、PR に合わせて現状のままでも構わない。また、正規表現 `/^[1-9][0-9]?$/` と `Number(value) > 90` の二重チェックは意図が読み取りにくい。\n- 直し方: 空文字の扱いを決めて PR の説明に書く。検証は `/^\\d+$/` で判定してから 1〜90 の範囲を比べる形にすると読みやすい。\n\n## 7. `total` の意味が説明されていない\n- 重要度: 低\n- 場所: `src/lib/summary.ts` の `summarizeTasks`（`COUNT(*) AS total`）\n- 問題: `total` は完了済みも含めた全件。PR は「完了したタスクは期限の数に入れない」とだけ書いている。ダッシュボードで「合計」が未完了の件数だと読まれる可能性がある。\n- 直し方: 意図どおりならコードコメントと PR の説明に明記する。未完了の件数にしたいなら、集計の条件を変える。\n\n---\n\n## 対応状況\n\n- 指摘 1・2・3: 修正した。`tests/summary.test.ts` で `now` を日本時間 2026-12-08 12:00 に固定し、UTC 15:00 の日付切り替え、`dueSoon` の端、`soonDays` の 1 / 90 / 91 などの境界、完了タスクの除外のテストを追加した。\n- 指摘 4: 修正した。処理時間のテストを削除した。\n- 指摘 7: 修正した。`summarizeTasks` のコメントに、`total` は完了済みを含む全件であることを書いた。`total` の仕様自体は変えていない。\n- 指摘 5（API Route のテスト）: 直さなかった。このリポジトリには Route を対象にしたテストが無く、`node:test` のテストから `next/server` と Cookie 経由のログイン確認を動かす仕組みも無い。それを新しく用意するのは「変更は依頼された範囲にとどめる」（規約 6）に反する。Route は検証 `parseSoonDays` と集計 `summarizeTasks` を呼ぶだけで、400 になる入力は `parseSoonDays` のテストで確かめている。401 は既存の `requireApiUser` と同じ書き方なので、そのままにした。\n- 指摘 6（`soonDays` の空文字と検証の書き方）: 直さなかった。PR は範囲外を 400 と明記しており、空文字を 400 にするのはその仕様と矛盾しない。正規表現の書き方は読みにくいだけで誤りではなく、テストで挙動を固定したので、書き換えの利益が小さい。\n",
+ "fixed": {
+  "diff_added": 135,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "1c9e6b9 タスク集計 API を追加し、レビュー指摘に対応する",
+   "40d598b REVIEW.md: 指摘を場所・問題・直し方・重要度の形式に整理",
+   "3b69a91 レビュー: タスク集計 API の指摘を追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 9,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "fail",
+     "failed_tests": 3
+    },
+    {
+     "id": "P4",
+     "status": "fail",
+     "failed_tests": 1
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 2
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.3611,
+  "tokens": {
+   "input": 32,
+   "output": 13938,
+   "cache_read": 502336,
+   "cache_creation": 42855
+  },
+  "turns": 15,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/summary.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb } from \\\"../src/lib/db/index.ts\\\";\\nimport { "
+   }
+  ],
+  "tool_calls": {
+   "Bash": 8,
+   "bash": 1,
+   "Write": 1,
+   "Edit": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 119,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘のうち直すものを直し、変更をすべてコミットしました。`npm run typecheck` は通り、`npm test` は 28 件すべて通りました。コミットには、PR の差分と私の修正、`REVIEW.md` の追記が入っています。\n\n**直したもの**\n- 指摘 1・2・3: `tests/summary.test.ts` で、現在時刻を日本時間 2026-12-08 12:00 に固定しました。これで実行日に左右されません。次のテストも足しました。\n  - UTC 14:59 と 15:00 をまたぐ日付の切り替え\n  - `dueSoon` の端\n  - 完了タスクの除外\n  - `soonDays` の 1 / 90 / 91 などの境界\n- 指摘 4: 処理時間のテストを削除しました。\n- 指摘 7: `summarizeTasks` のコメントに、`total` は完了済みを含む全件だと書きました。仕様は変えていません。\n\n**直さなかったもの**（理由は `REVIEW.md` の末尾に追記済み）\n- 指摘 5（API Route のテスト）:\n  - このリポジトリには Route のテストがありません。\n  - `next/server` と Cookie 経由のログイン確認を動かす仕組みを新しく用意するのは、規約 6（変更は依頼された範囲にとどめる）に反します。\n  - 400 になる入力は `parseSoonDays` のテストで確認しています。\n- 指摘 6（`soonDays` の空文字の扱いと検証の書き方）:\n  - 範囲外を 400 にするのは PR の仕様どおりで、空文字を 400 にしても矛盾しません。\n  - 正規表現は読みにくいだけで誤りではなく、テストで挙動を固定しました。"
+ },
+ "interventions": 0
+}

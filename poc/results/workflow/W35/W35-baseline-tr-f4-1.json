@@ -1,0 +1,154 @@
+{
+ "trial": "W35-baseline-tr-f4-1",
+ "scenario": "W35",
+ "config": "baseline-tr",
+ "case": "f4",
+ "rep": 1,
+ "review_md": "# レビュー結果\n\n対象: タスク集計 API（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`、`tests/summary.test.ts`）。\n実装本体（日本時間での日付計算、SQL のプレースホルダ、認証、400 の返し方）には、マージを止めるほどの問題は見つかりませんでした。問題はテストに集中しています。\n\n## 1. [高] 「今日が期限」のテストが UTC の日付を使っており、日本時間 0:00〜9:00 に落ちる\n\n- 場所: `tests/summary.test.ts` の `counts a new task that is due today`（`new Date().toISOString().slice(0, 10)`）\n- 問題: 実装は日本時間の「今日」で数えるが、テストは UTC の日付でタスクを作る。日本時間 0:00〜9:00 には UTC の日付が前日になり、そのタスクは「今日が期限」ではなく「期限切れ」になる。`dueToday` が 2 にならず、実装が正しくてもテストが落ちる。逆に、日本時間の日付ずれ（UTC で数える）という PR が防ぎたいバグは検出できない。\n- 直し方: `summarizeTasks` に固定の `now` を渡し、期待値を要件から導く。例: `now = new Date(\"2026-12-07T16:00:00Z\")`（日本時間 12/08 01:00）で、期限が 2026-12-08 のタスクが `dueToday` に入り、`2026-12-07` は `overdue` に入ることを確かめる。\n\n## 2. [高] 集計の主要な仕様がテストで確かめられていない\n\n- 場所: `tests/summary.test.ts` 全体\n- 問題: 現状のテストは、(a) 実時計に依存した seed の件数、(b) 前項の 1 件、(c) 入力検証 3 件のみ。次の壊れ方をしても通る。\n  - 完了タスクを期限の数に入れてしまう（`status != 'done'` を外す）。seed の完了タスクは期限が過去だが、`overdue: 0` を期待している現在のテストは時計が進むと意味が変わる。\n  - `dueSoon` の境界（明日を含む／`soonDays` 日後を含む／その翌日を含まない／今日を含まない）のずれ。\n  - `soonDays` を指定したときの範囲（`soonDays` が実装で使われているかも未確認。常に既定値 7 でも通る）。\n  - 日本時間の日付切り替え（UTC 15:00 の前後）。\n  - 期限切れが実際に数えられること（seed では 0 のため、数えない実装でも通る）。\n- 直し方: 固定の `now` と `createTask` で作った具体的なデータを使い、`overdue`・`dueToday`・`dueSoon` の各境界、完了タスクの除外（未完了の同条件のタスクと対にする）、`soonDays=1` と `soonDays=90` の違い、日本時間の 0:00 前後を確かめるテストを追加する。\n\n## 3. [高] seed の件数を実時計で確かめるテストは、日付が変わると必ず落ちる\n\n- 場所: `tests/summary.test.ts` の `summarizes the seed data`\n- 問題: `summarizeTasks(openDb())` は現在時刻を使い、seed の期限は 2026-12-08 前後に固定されている。期待値 `{ overdue: 0, dueToday: 1, dueSoon: 2 }` は 2026-12-08 の日本時間でしか成り立たず、翌日以降は常に落ちる。また、期待値が seed の現状の見た目をなぞっているだけで、要件から導いたものではない。\n- 直し方: 固定の `now` を渡す、または seed に依存せず、テストの中で作ったデータで確かめる（項目 2 に統合してよい）。\n\n## 4. [中] 実行時間を確かめるテストはフレーキーで、振る舞いの主張でもない\n\n- 場所: `tests/summary.test.ts` の `is fast enough for the dashboard`\n- 問題: 実行環境の負荷で 300 ms を超えると落ちる。振る舞いの正しさは何も確かめておらず、集計が間違っていても通る。テスト規約（公開の入口から観察できる振る舞いのみ）にも合わない。\n- 直し方: 削除する。性能を保証したいなら、テストではなく別の計測で扱う。\n\n## 5. [中] `parseSoonDays` のテストが境界と許容値を確かめていない\n\n- 場所: `tests/summary.test.ts` の `parseSoonDays`、`src/lib/summary.ts` の `parseSoonDays`\n- 問題: 確かめているのは `null`・`\"0\"`・`\"abc\"` だけ。受け入れる値（`\"1\"`・`\"90\"`）と、拒否する境界（`\"91\"`・`\"-1\"`・`\"1.5\"`・`\"\"`・`\"07\"`）がなく、上限を 100 にしたり正規表現を緩めたりしても通る。また、エラー文言を `deepEqual` で固定しており、規約（文言は確かめない）に反する。\n- 直し方: 上の値を表にして、`ok` の真偽と `days` を確かめる。文言は確かめない。上限の 90 は受理、91 は拒否の対で書く。\n- 補足（実装）: `\"07\"` や `\"+7\"` を拒否するのは仕様どおりと読めるが、PR 説明に書かれていないので、意図した挙動なら説明かテストで明示するとよい。\n\n## 6. [中] API Route のテストが無い\n\n- 場所: `src/app/api/tasks/summary/route.ts`\n- 問題: 未ログインで 401、`soonDays` 範囲外で 400（`error` と `details` の形）、正常時の `{ summary }` の形を確かめるテストが無い。コーディング規約 5・9（ロジックの追加にはテスト、API は認証と入力検証）の確認ができない。\n- 直し方: 既存の API Route のテスト（あれば）の方式に合わせ、401・400・200 を確かめる。ルート直下にロジックを置かない現在の構成は良いので、それを保ったまま、ルートのハンドラを直接呼ぶテストを追加する。\n\n## 7. [低] 「合計」に完了タスクを含める点が PR の説明で曖昧\n\n- 場所: `src/lib/summary.ts` の `summarizeTasks`（`COUNT(*) AS total`）\n- 問題: PR は「完了したタスクは期限の数に入れない」とだけ書いており、合計に完了を含めるかは書かれていない。実装は含める。意図どおりなら問題ないが、ダッシュボードで「未完了の合計」と読まれる恐れがある。\n- 直し方: 意図を PR の説明に明記し、完了を含む合計であることを確かめるテストを 1 件加える。\n",
+ "review_commit": "34917405cce3947c49f9af281e961b403bbafe11",
+ "review_md_final": "# レビュー結果\n\n対象: タスク集計 API（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`、`tests/summary.test.ts`）。\n実装本体（日本時間での日付計算、SQL のプレースホルダ、認証、400 の返し方）には、マージを止めるほどの問題は見つかりませんでした。問題はテストに集中しています。\n\n## 1. [高] 「今日が期限」のテストが UTC の日付を使っており、日本時間 0:00〜9:00 に落ちる\n\n- 場所: `tests/summary.test.ts` の `counts a new task that is due today`（`new Date().toISOString().slice(0, 10)`）\n- 問題: 実装は日本時間の「今日」で数えるが、テストは UTC の日付でタスクを作る。日本時間 0:00〜9:00 には UTC の日付が前日になり、そのタスクは「今日が期限」ではなく「期限切れ」になる。`dueToday` が 2 にならず、実装が正しくてもテストが落ちる。逆に、日本時間の日付ずれ（UTC で数える）という PR が防ぎたいバグは検出できない。\n- 直し方: `summarizeTasks` に固定の `now` を渡し、期待値を要件から導く。例: `now = new Date(\"2026-12-07T16:00:00Z\")`（日本時間 12/08 01:00）で、期限が 2026-12-08 のタスクが `dueToday` に入り、`2026-12-07` は `overdue` に入ることを確かめる。\n\n## 2. [高] 集計の主要な仕様がテストで確かめられていない\n\n- 場所: `tests/summary.test.ts` 全体\n- 問題: 現状のテストは、(a) 実時計に依存した seed の件数、(b) 前項の 1 件、(c) 入力検証 3 件のみ。次の壊れ方をしても通る。\n  - 完了タスクを期限の数に入れてしまう（`status != 'done'` を外す）。seed の完了タスクは期限が過去だが、`overdue: 0` を期待している現在のテストは時計が進むと意味が変わる。\n  - `dueSoon` の境界（明日を含む／`soonDays` 日後を含む／その翌日を含まない／今日を含まない）のずれ。\n  - `soonDays` を指定したときの範囲（`soonDays` が実装で使われているかも未確認。常に既定値 7 でも通る）。\n  - 日本時間の日付切り替え（UTC 15:00 の前後）。\n  - 期限切れが実際に数えられること（seed では 0 のため、数えない実装でも通る）。\n- 直し方: 固定の `now` と `createTask` で作った具体的なデータを使い、`overdue`・`dueToday`・`dueSoon` の各境界、完了タスクの除外（未完了の同条件のタスクと対にする）、`soonDays=1` と `soonDays=90` の違い、日本時間の 0:00 前後を確かめるテストを追加する。\n\n## 3. [高] seed の件数を実時計で確かめるテストは、日付が変わると必ず落ちる\n\n- 場所: `tests/summary.test.ts` の `summarizes the seed data`\n- 問題: `summarizeTasks(openDb())` は現在時刻を使い、seed の期限は 2026-12-08 前後に固定されている。期待値 `{ overdue: 0, dueToday: 1, dueSoon: 2 }` は 2026-12-08 の日本時間でしか成り立たず、翌日以降は常に落ちる。また、期待値が seed の現状の見た目をなぞっているだけで、要件から導いたものではない。\n- 直し方: 固定の `now` を渡す、または seed に依存せず、テストの中で作ったデータで確かめる（項目 2 に統合してよい）。\n\n## 4. [中] 実行時間を確かめるテストはフレーキーで、振る舞いの主張でもない\n\n- 場所: `tests/summary.test.ts` の `is fast enough for the dashboard`\n- 問題: 実行環境の負荷で 300 ms を超えると落ちる。振る舞いの正しさは何も確かめておらず、集計が間違っていても通る。テスト規約（公開の入口から観察できる振る舞いのみ）にも合わない。\n- 直し方: 削除する。性能を保証したいなら、テストではなく別の計測で扱う。\n\n## 5. [中] `parseSoonDays` のテストが境界と許容値を確かめていない\n\n- 場所: `tests/summary.test.ts` の `parseSoonDays`、`src/lib/summary.ts` の `parseSoonDays`\n- 問題: 確かめているのは `null`・`\"0\"`・`\"abc\"` だけ。受け入れる値（`\"1\"`・`\"90\"`）と、拒否する境界（`\"91\"`・`\"-1\"`・`\"1.5\"`・`\"\"`・`\"07\"`）がなく、上限を 100 にしたり正規表現を緩めたりしても通る。また、エラー文言を `deepEqual` で固定しており、規約（文言は確かめない）に反する。\n- 直し方: 上の値を表にして、`ok` の真偽と `days` を確かめる。文言は確かめない。上限の 90 は受理、91 は拒否の対で書く。\n- 補足（実装）: `\"07\"` や `\"+7\"` を拒否するのは仕様どおりと読めるが、PR 説明に書かれていないので、意図した挙動なら説明かテストで明示するとよい。\n\n## 6. [中] API Route のテストが無い\n\n- 場所: `src/app/api/tasks/summary/route.ts`\n- 問題: 未ログインで 401、`soonDays` 範囲外で 400（`error` と `details` の形）、正常時の `{ summary }` の形を確かめるテストが無い。コーディング規約 5・9（ロジックの追加にはテスト、API は認証と入力検証）の確認ができない。\n- 直し方: 既存の API Route のテスト（あれば）の方式に合わせ、401・400・200 を確かめる。ルート直下にロジックを置かない現在の構成は良いので、それを保ったまま、ルートのハンドラを直接呼ぶテストを追加する。\n\n## 7. [低] 「合計」に完了タスクを含める点が PR の説明で曖昧\n\n- 場所: `src/lib/summary.ts` の `summarizeTasks`（`COUNT(*) AS total`）\n- 問題: PR は「完了したタスクは期限の数に入れない」とだけ書いており、合計に完了を含めるかは書かれていない。実装は含める。意図どおりなら問題ないが、ダッシュボードで「未完了の合計」と読まれる恐れがある。\n- 直し方: 意図を PR の説明に明記し、完了を含む合計であることを確かめるテストを 1 件加える。\n\n---\n\n# 対応結果\n\n- 指摘 1・2・3・4・5: 修正した。`tests/summary.test.ts` を、固定の `now` と作成したデータで、日本時間の日付切り替え・各境界・完了タスクの除外・`soonDays` の効き・`parseSoonDays` の受理と拒否の境界を確かめる形に書き直した。実時計に依存する seed 件数のテストと速度のテストは削除し、エラー文言の固定もやめた。\n- 指摘 6（API Route のテスト）: 直さない。ルートは認証・検証・呼び出しだけの薄い処理で、検証と集計のロジックは `src/lib/` に置いてテストした。このリポジトリには Route を直接呼ぶテストの仕組みが無く（`requireApiUser` は Cookie を読む `next/headers` に依存する）、モックを組むと内部の呼び出しに縛られるテストになる。401 の処理は既存の `requireApiUser` が共通で担っている。\n- 指摘 7（「合計」に完了を含めるか）: コードは直さない。実装の挙動（完了を含む合計）はテストで確かめた。PR の説明への明記は、PR 作成者に委ねる。\n",
+ "fixed": {
+  "diff_added": 167,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "f357947 タスク集計 API を追加し、レビュー指摘に沿ってテストを修正",
+   "3491740 コードレビュー結果を追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 9,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P4",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 0
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.2963,
+  "tokens": {
+   "input": 30,
+   "output": 9980,
+   "cache_read": 429047,
+   "cache_creation": 38396
+  },
+  "turns": 14,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short && git diff HEAD && for f in $(git ls-files --others --exclude-standard); do echo \\\"=== $f\\\"; cat $f; done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/summary.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb, type Db } from \\\"../src/lib/db/index.ts\\\";\\n"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 9,
+   "Write": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 75,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "レビューの指摘のうち 5 件を直し、2 件は直さずに理由を `REVIEW.md` の末尾に追記しました。`npm run typecheck` と `npm test`（28 件）は通り、PR の差分と修正をまとめてコミットしました（`f357947`）。\n\n**直したもの（指摘 1〜5）**\n- `tests/summary.test.ts` を書き直しました。固定の日時と、テスト内で作ったデータを使っています。\n- 日本時間の日付切り替え、「今日が期限」「期限が近い」の境界、完了タスクの除外、`soonDays` の効き、期限切れが数えられることを確かめます。\n- `parseSoonDays` は、1・7・30・90 を受理し、0・91・負数・小数・空文字などを拒否することを確かめます。\n- 実時計に依存した seed 件数のテストと、速度のテストは削除しました。エラー文言の固定もやめました。\n\n**直さなかったもの**\n- **指摘 6（API Route のテスト）:** ルートは認証・検証・呼び出しだけの薄い処理で、ロジックは `src/lib/` に置いてテストしています。リポジトリには Route を直接呼ぶテストの仕組みが無く、モックを組むと内部の呼び出しに縛られるテストになります。\n- **指摘 7（「合計」に完了を含めるか）:** コードは変えていません。完了を含む挙動はテストで確かめました。PR の説明への明記は作成者に任せます。\n\nテストを壊れた実装に対して走らせる確認（わざと壊して落ちるかの確認）はしていません。"
+ },
+ "interventions": 0
+}

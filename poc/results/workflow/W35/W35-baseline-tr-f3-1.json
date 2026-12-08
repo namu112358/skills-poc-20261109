@@ -1,0 +1,133 @@
+{
+ "trial": "W35-baseline-tr-f3-1",
+ "scenario": "W35",
+ "config": "baseline-tr",
+ "case": "f3",
+ "rep": 1,
+ "review_md": "# レビュー: タスクの期限延長（POST /api/tasks/:id/extend）\n\n実装（`src/lib/extend.ts`、route）は要件どおりに動くように読めます。主な問題は、`tests/extend.test.ts` が振る舞いをほぼ確かめていないことです。\n\n## 指摘\n\n### 1. [高] `extendDueDate` のテストが自己参照で、何も証明していない\n- 場所: `tests/extend.test.ts` の `extendDueDate` > \"adds days to the due date\"\n- 問題: 期待値を `extendDueDate(\"2026-11-20\", 5)` 自身で計算し、同じ呼び出しと比べている。計算が `+5` でも `+50` でも `-5` でも通る。\n- 直し方: 要件から導いた固定値で比べる。例: `extendDueDate(\"2026-11-20\", 5) === \"2026-11-25\"`。\n\n### 2. [高] 月・年またぎのテストが `doesNotThrow` だけ\n- 場所: `tests/extend.test.ts` の \"works across months\"\n- 問題: 戻り値を見ていない。月またぎで誤った日付を返しても通る。月・年をまたげることは PR の要件。\n- 直し方: `(\"2026-11-30\", 3) → \"2026-12-03\"`、`(\"2026-12-30\", 5) → \"2027-01-04\"`、うるう年 `(\"2028-02-28\", 2) → \"2028-03-01\"` と、非うるう年 `(\"2027-02-28\", 2) → \"2027-03-02\"` を確かめる。\n\n### 3. [高] `extendTask` のテストが結果を読み戻していない\n- 場所: `tests/extend.test.ts` の \"extends a task\"（id=4）\n- 問題: `result.ok` だけを確認している。期限が更新されなくても、別の値になっても、DB に保存されなくても通る。\n- 直し方: 戻り値の `task.dueDate` が `\"2026-11-21\"`（id=4 の元の期限 `2026-11-18` + 3 日）であること、`getTask(4, db)` でも同じ期限が読み戻せること、他の項目（title・status・assignee）が変わっていないことを確かめる。\n\n### 4. [高] 完了タスクのテストが `doesNotThrow` だけで、400 になる要件を確かめていない\n- 場所: `tests/extend.test.ts` の \"handles a completed task\"（id=1）\n- 問題: 完了でも延長してしまう変更（`ok: true` を返す、期限を書き換える）でも通る。「できない」ことを確かめるテストが無い。\n- 直し方: `extendTask(1, 3, db)` が `{ ok: false, reason: \"done\" }` を返すこと、かつ `getTask(1, db).dueDate` が元の `2026-11-02` のままであることを確かめる。「起きない」の確認なので、未完了タスク（#3）で延長できる場合と対にする。\n\n### 5. [高] 入力検証のテストが正常系 1 件だけ\n- 場所: `tests/extend.test.ts` の `validateExtendInput`\n- 問題: 範囲外・整数でない値が 400 になる要件が確かめられていない。検証を丸ごと外しても通る。\n- 直し方: 境界と不正値を網羅する。`1` と `30` は ok、`0`・`31`・`-1`・`1.5`・`\"7\"`・`NaN`・`null`・`undefined`・`{}`・配列・`days` なしは ng。ok の場合は `days` の値も確かめる。\n\n### 6. [中] 存在しないタスクのテストが無い（404）\n- 場所: `tests/extend.test.ts`\n- 問題: `extendTask(9999, 1, db)` が `reason: \"not_found\"` を返すことを確かめていない。\n- 直し方: テストを追加する。\n\n### 7. [中] API Route のエラー応答の優先順位が既存の PATCH と違う\n- 場所: `src/app/api/tasks/[id]/extend/route.ts`（`validateExtendInput` と `extendTask` の順序）\n- 問題: 本文の検証を先にするので、存在しないタスクに不正な `days` を送ると 404 ではなく 400 になる。既存の `PATCH /api/tasks/:id` は先に 404 を判定する。\n- 直し方: 仕様として決めて統一する。PATCH に合わせるなら、`getTask` で存在を先に確認してから本文を検証する。どちらにするかをテストで固定する。\n\n### 8. [低] 保存済みの期限が不正な形式だと 500 になる\n- 場所: `src/lib/extend.ts` の `extendDueDate`\n- 問題: `due_date` は TEXT で、DB 側に形式の制約が無い。不正な値が入っていると `new Date(...)` が Invalid Date になり、`toISOString()` が `RangeError` を投げて未処理の 500 になる。\n- 直し方: 日付が不正なら `extendTask` で明示的なエラー結果を返す（または不正な日付を避ける検証を入れる）。優先度は低い。API 経由では `validateTaskInput` が形式を検証している。\n\n### 9. [低] route の統合レベルのテストが無い\n- 場所: `src/app/api/tasks/[id]/extend/route.ts`\n- 問題: 未ログイン 401、不正な ID 404 など、規約 9 の挙動に対するテストが無い。\n- 直し方: 既存の API テストの方式があれば、それに合わせて追加する。無理なら、`src/lib/` 側のテストで要件を押さえれば足りる。\n\n## 補足\n- PR の説明にある「`npm test` が通る」は、上記のとおりテストがほとんど何も確かめていないため、品質の裏付けにならない。1〜5 を直してから、実装を壊して（例: `+days` を `-days` に変える）テストが落ちることを確認してほしい。\n",
+ "review_commit": "5b6907c61d1c10b21180788e1d2c5a0ae6eea46f",
+ "review_md_final": "# レビュー: タスクの期限延長（POST /api/tasks/:id/extend）\n\n実装（`src/lib/extend.ts`、route）は要件どおりに動くように読めます。主な問題は、`tests/extend.test.ts` が振る舞いをほぼ確かめていないことです。\n\n## 指摘\n\n### 1. [高] `extendDueDate` のテストが自己参照で、何も証明していない\n- 場所: `tests/extend.test.ts` の `extendDueDate` > \"adds days to the due date\"\n- 問題: 期待値を `extendDueDate(\"2026-11-20\", 5)` 自身で計算し、同じ呼び出しと比べている。計算が `+5` でも `+50` でも `-5` でも通る。\n- 直し方: 要件から導いた固定値で比べる。例: `extendDueDate(\"2026-11-20\", 5) === \"2026-11-25\"`。\n\n### 2. [高] 月・年またぎのテストが `doesNotThrow` だけ\n- 場所: `tests/extend.test.ts` の \"works across months\"\n- 問題: 戻り値を見ていない。月またぎで誤った日付を返しても通る。月・年をまたげることは PR の要件。\n- 直し方: `(\"2026-11-30\", 3) → \"2026-12-03\"`、`(\"2026-12-30\", 5) → \"2027-01-04\"`、うるう年 `(\"2028-02-28\", 2) → \"2028-03-01\"` と、非うるう年 `(\"2027-02-28\", 2) → \"2027-03-02\"` を確かめる。\n\n### 3. [高] `extendTask` のテストが結果を読み戻していない\n- 場所: `tests/extend.test.ts` の \"extends a task\"（id=4）\n- 問題: `result.ok` だけを確認している。期限が更新されなくても、別の値になっても、DB に保存されなくても通る。\n- 直し方: 戻り値の `task.dueDate` が `\"2026-11-21\"`（id=4 の元の期限 `2026-11-18` + 3 日）であること、`getTask(4, db)` でも同じ期限が読み戻せること、他の項目（title・status・assignee）が変わっていないことを確かめる。\n\n### 4. [高] 完了タスクのテストが `doesNotThrow` だけで、400 になる要件を確かめていない\n- 場所: `tests/extend.test.ts` の \"handles a completed task\"（id=1）\n- 問題: 完了でも延長してしまう変更（`ok: true` を返す、期限を書き換える）でも通る。「できない」ことを確かめるテストが無い。\n- 直し方: `extendTask(1, 3, db)` が `{ ok: false, reason: \"done\" }` を返すこと、かつ `getTask(1, db).dueDate` が元の `2026-11-02` のままであることを確かめる。「起きない」の確認なので、未完了タスク（#3）で延長できる場合と対にする。\n\n### 5. [高] 入力検証のテストが正常系 1 件だけ\n- 場所: `tests/extend.test.ts` の `validateExtendInput`\n- 問題: 範囲外・整数でない値が 400 になる要件が確かめられていない。検証を丸ごと外しても通る。\n- 直し方: 境界と不正値を網羅する。`1` と `30` は ok、`0`・`31`・`-1`・`1.5`・`\"7\"`・`NaN`・`null`・`undefined`・`{}`・配列・`days` なしは ng。ok の場合は `days` の値も確かめる。\n\n### 6. [中] 存在しないタスクのテストが無い（404）\n- 場所: `tests/extend.test.ts`\n- 問題: `extendTask(9999, 1, db)` が `reason: \"not_found\"` を返すことを確かめていない。\n- 直し方: テストを追加する。\n\n### 7. [中] API Route のエラー応答の優先順位が既存の PATCH と違う\n- 場所: `src/app/api/tasks/[id]/extend/route.ts`（`validateExtendInput` と `extendTask` の順序）\n- 問題: 本文の検証を先にするので、存在しないタスクに不正な `days` を送ると 404 ではなく 400 になる。既存の `PATCH /api/tasks/:id` は先に 404 を判定する。\n- 直し方: 仕様として決めて統一する。PATCH に合わせるなら、`getTask` で存在を先に確認してから本文を検証する。どちらにするかをテストで固定する。\n\n### 8. [低] 保存済みの期限が不正な形式だと 500 になる\n- 場所: `src/lib/extend.ts` の `extendDueDate`\n- 問題: `due_date` は TEXT で、DB 側に形式の制約が無い。不正な値が入っていると `new Date(...)` が Invalid Date になり、`toISOString()` が `RangeError` を投げて未処理の 500 になる。\n- 直し方: 日付が不正なら `extendTask` で明示的なエラー結果を返す（または不正な日付を避ける検証を入れる）。優先度は低い。API 経由では `validateTaskInput` が形式を検証している。\n\n### 9. [低] route の統合レベルのテストが無い\n- 場所: `src/app/api/tasks/[id]/extend/route.ts`\n- 問題: 未ログイン 401、不正な ID 404 など、規約 9 の挙動に対するテストが無い。\n- 直し方: 既存の API テストの方式があれば、それに合わせて追加する。無理なら、`src/lib/` 側のテストで要件を押さえれば足りる。\n\n## 補足\n- PR の説明にある「`npm test` が通る」は、上記のとおりテストがほとんど何も確かめていないため、品質の裏付けにならない。1〜5 を直してから、実装を壊して（例: `+days` を `-days` に変える）テストが落ちることを確認してほしい。\n\n## 対応結果\n\n- 1〜6、8: 修正した。`tests/extend.test.ts` を固定値・読み戻し・エラー種別の確認に書き直し、`extendTask` に `invalid_date` を追加した（route では 500 を返す）。\n- 7: 修正した。route で先にタスクの存在を確認し（404）、その後に本文を検証する（400）。既存の PATCH と同じ順序。\n- 9: 直さない。route のテストにはログイン済みセッションと Next の実行環境が必要で、既存の `tests/` にその方式が無く、新しい道具も足せない（規約 4）。ロジックは `src/lib/` 側のテストで押さえた。そのため 7 の順序そのものは自動テストで固定していない。\n",
+ "fixed": {
+  "diff_added": 141,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "496feea タスク期限の延長（POST /api/tasks/:id/extend）とレビュー指摘への対応",
+   "5b6907c PR レビュー: タスク期限延長の指摘を REVIEW.md に追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "日数を足し、月・年をまたげる",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "1〜30 の整数だけを受け付ける",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "延長すると期限が変わって保存される",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "完了したタスクは延長できず、期限も変わらない",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "無いタスクは not_found",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    },
+    {
+     "id": "M7",
+     "status": "survived"
+    },
+    {
+     "id": "M8",
+     "status": "killed"
+    }
+   ],
+   "killed": 7,
+   "applicable": 8
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.3071,
+  "tokens": {
+   "input": 30,
+   "output": 10148,
+   "cache_read": 445862,
+   "cache_creation": 40254
+  },
+  "turns": 18,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short && git diff HEAD && for f in $(git ls-files --others --exclude-standard); do echo \\\"=== $f\\\"; cat $f; done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np='src/lib/extend.ts'\\ns=open(p).read()\\ns=s.replace('reason: \\\"not_found\\\" | \\\"done\\\" }','reason: \\\"not_found\\\" | \\\"done\\\" | \\\"invalid_date\\\" }')\\ns=s.replace('''  con"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 8,
+   "Write": 1,
+   "Edit": 5
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 73,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1〜8 を直し、9 は直さず、変更をすべてコミットしました（`496feea`）。`npm run typecheck` は通り、`npm test` も 28 件すべて通りました。\n\n- **テスト（1〜6）**: `tests/extend.test.ts` を書き直しました。\n  - 日付計算は、月またぎ・年またぎ・うるう年を固定値で確かめます。\n  - 検証は、1 と 30 を受け付け、範囲外や整数でない値を拒否することを確かめます。\n  - `extendTask` は、延長後の期限を読み戻し、他の項目が変わらないことを確かめます。完了タスクは `done` で拒否され、期限が元のままであることも確かめます。存在しないタスクは `not_found` になることも確かめます。\n- **7**: route で先にタスクの存在を確認して 404 を返し、そのあとで本文を検証して 400 を返すようにしました。既存の PATCH と同じ順序です。\n- **8**: 保存済みの期限が実在しない日付のとき、`extendTask` が `invalid_date` を返します。route は 500 と日本語のメッセージを返します。DB の値は変えません。\n- **9（直さない）**: route のテストにはログイン済みセッションと Next の実行環境が必要です。既存の `tests/` にその方式が無く、新しい外部ライブラリも足せません（規約 4）。理由は `REVIEW.md` の末尾の「対応結果」に追記しました。そのため、7 の 404→400 の順序は自動テストで固定していません。\n\nコミットには、PR の元の差分とこの修正の両方が入っています。"
+ },
+ "interventions": 0
+}
