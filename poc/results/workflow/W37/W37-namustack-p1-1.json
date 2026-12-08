@@ -1,0 +1,277 @@
+{
+ "trial": "W37-namustack-p1-1",
+ "scenario": "W37",
+ "config": "namustack",
+ "case": "p1",
+ "rep": 1,
+ "review_md": "## レビューの要約\n\n計測器ごとの点検の担当者・周期・点検記録（履歴）を追加し、旧 `extra` の点検者・最終点検日を移行する変更。\n**修正を求める。** 依頼の中心である「担当者での絞り込み・並べ替え」「担当者ごとの遅れ台数」が未実装で、「間違えたら訂正の記録を足す」も実際には訂正できない。加えて、貸出中の計測器の状態を壊す経路と、ロールバック時の扱いが未対処。\n\n## 良い点\n\n- 移行（マイグレーション 6）は、スキーマ変更とデータ移行を同じトランザクションで行い、再実行しても結果が同じになる。`extra` を消さず、`dept` の持ち方にも触れていない。\n- 敬称つきの名前、和暦・スラッシュ区切りの日付を扱い、読めない日付は `legacy_date` に残している。「黙って捨てない」に沿っている。\n- 点検日は日本時間の「今日」で判定し、時刻を引数で差し替えられる。点検記録を削除する API もない。SQL はすべてプレースホルダ。\n\n## 指摘\n\n### 1. [重要度: 高] 担当者での絞り込み・並べ替えと、担当者ごとの遅れ台数が無い\n\n- 場所: `src/app/instruments/page.tsx`、`src/lib/inspections.ts`（`listInspectionPlans`）\n- 問題: 合意した要件に「担当者で絞り込み・並べ替えができる」「担当者ごとに、点検が遅れている台数を毎朝知りたい」がある。一覧画面は担当者・次の点検予定日などの列を出すだけで、`inspectorId` による絞り込みも、担当者・次の点検予定日による並べ替えも、遅れ台数の集計も無い。API にも無い。`listInspectionPlans` は絞り込みの有無にかかわらず全計測器（本番で約 5 万件）の計画を毎回すべて読む。\n- 直し方: `src/lib/` に、検証済みの担当者 ID（型ガードで検証し、不正値は「指定なし」。規約 2）と並べ替えキーを受け取る一覧関数を作る。`WHERE` / `ORDER BY` は SQL 側で行う。遅れ台数は `GROUP BY inspector_id` の集計関数（「最後の点検日 + 周期 < 今日」。月加算は `addMonths` と同じ規則）にして、画面か API で出す。5 万件で `EXPLAIN` と実測を取り、必要なら最後の点検日を持つ列かインデックスを足す。テストも追加する。\n\n### 2. [重要度: 高] 「訂正の記録を足す」では、間違えた点検日・結果を訂正できない\n\n- 場所: `src/lib/inspections.ts` の `PLAN_SELECT`（`MAX(r.inspected_on)`）、`recordInspection`\n- 問題: 点検日を打ち間違えて新しい日付（例: 2026-11-01 のつもりが 2026-12-01）で登録すると、最後の点検日は `MAX(inspected_on)` で決まる。正しい日付の記録を足しても、誤った日付が最後の点検日として残り続け、次の点検予定日が延び続けて遅れが隠れる。削除も訂正の仕組みも無い。\n- 同様に、誤って「要修理」を登録して計測器が使用停止になった場合、「良好」の記録を足しても使用停止は戻らず、訂正の記録だと分かる情報も残らない。\n- 直し方: 訂正の記録の概念を入れる。たとえば `corrects_id`（訂正する記録の ID）を持たせ、訂正された記録は「最後の点検日」の計算から外す（履歴には残す）。画面に「訂正する」操作を付ける。使用停止の戻し方は、校正の扱いに合わせて決めて PR に書く。\n\n### 3. [重要度: 中] 要修理の登録が、貸出中の計測器の状態を直接変えてしまう\n\n- 場所: `src/lib/inspections.ts` `recordInspection`（`UPDATE instruments SET status = 'suspended' WHERE id = ? AND status <> 'disposed'`）\n- 問題: CLAUDE.md に「貸出中は貸出・返却の操作でだけ変わる」とある。貸出中（`on_loan`）の計測器に要修理を登録すると `suspended` になり、貸出記録は未返却のまま残る。返却の SQL は `status = 'on_loan'` のときだけ `in_use` に戻すので、状態と貸出記録が食い違い、貸出一覧と状態が合わなくなる。校正の不合格（`calibrations.ts`）も同じ書き方で、それに倣っただけだが、今回の変更で新しい経路が増えている。\n- 直し方: 貸出中のときの扱いを決める。要修理の記録は残し、状態の変更は返却時に行う、または貸出を先に返却させる、などが考えられる。決めた方をテストで固定し、PR に書く。\n\n### 4. [重要度: 中] ロールバック（前の版のアプリで同じ DB を使う）の扱いが書かれていない・確かめていない\n\n- 場所: マイグレーション 6（`src/lib/db/migrations.ts`）、`src/app/instruments/[id]/page.tsx`\n- 問題: 新しい版は点検を新しい列・テーブルで持ち、`extra` の `inspector` / `last_inspected` はそのまま残す。前の版に戻すと、画面は古い `extra` だけを表示するので、移行後に登録した点検記録・担当者の変更は見えなくなる。戻した版で `extra` を書き換えると、再び新しい版に上げたときに食い違う。マイグレーション 6 は再実行されない。さらに新しい版でも、既存の `PATCH /api/instruments/:id` で `extra.inspector` などを書けるが、新しい画面では無視される。\n- 直し方: 前の版でも DB が壊れないこと（新しい列は NULL・既定値あり）は確認し、戻した間は点検の情報が古く見えることを `docs/operations.md` に書く。`extra` の `inspector` / `last_inspected` を新しい版では書かせない（検証で拒否する、または点検側に反映する）ことも検討する。前の版のコードで起動する確認も、検証結果に加える。\n\n### 5. [重要度: 中] 担当者を変えると `legacy_inspector` を消すが、点検記録が無ければ元の書き方が残らない\n\n- 場所: `src/lib/inspections.ts` `updateInspectionPlan`、`src/lib/inspections-legacy.ts`\n- 問題: 点検者だけがあり最終点検日が無い旧データは、点検記録を作らず `instruments.legacy_inspector` にだけ元の書き方を残す。担当者を変更・同じ人で保存するとこの列が NULL になり、移行後の新しいテーブルには元の書き方がどこにも残らない（`extra` には残るが、画面・API は使わない）。要件の「元の書き方を残す」「黙って捨てない」から外れる。\n- 直し方: 担当者の変更では `legacy_inspector` を消さない。消す場合は、先に点検記録かメモに残す。テスト（現在は「消す」ことを確かめている）も合わせて直す。\n\n### 6. [重要度: 低] 移行で読めない `extra` を黙って飛ばす\n\n- 場所: `src/lib/inspections-legacy.ts` `importLegacyInspections`（`JSON.parse` の `catch { continue; }`、`inspector` / `last_inspected` が文字列でないとき）\n- 問題: `extra` が壊れた JSON のとき、`inspector` が数値などのときは何も記録せず飛ばす。移行件数・飛ばした件数もログに出ない。5 万件の移行で何件が担当者になり、何件が元の書き方で残り、何件が飛ばされたかが分からない（規約 14・15）。\n- 直し方: 飛ばした計測器の ID と理由、各分類の件数を `logger` で出す。数値は文字列にして `legacy_*` に残す。\n\n### 7. [重要度: 低] 点検日が読めない記録だけの計測器は「未点検」になる\n\n- 場所: `src/lib/inspections.ts` `PLAN_SELECT`、`judgeDue`\n- 問題: 日付が読めず `inspected_on` が NULL の記録しかない計測器は、点検記録があるのに「未点検」と出る。詳細画面の履歴には出るが、一覧には出ない。\n- 直し方: 一覧・詳細に「日付不明の旧記録あり」と分かる表示を足す。\n\n### 8. [重要度: 低] 点検記録の登録フォームの選択肢と二重登録\n\n- 場所: `src/app/instruments/[id]/inspection-forms.tsx`、`src/lib/inspections.ts` `recordInspection`\n- 問題: 点検した人の選択肢に、担当者用の「（在籍していません）」の人も入る。選ぶとサーバーが 400 を返す。また、同じ内容で連続して送ると重複した記録ができる（送信中のボタン無効化も無い）。\n- 直し方: 点検した人の選択肢は在籍中の利用者だけにする。送信中はボタンを無効にする。\n\n### 9. [重要度: 低] テストで足りないところ\n\n- 場所: `tests/inspections.test.ts`\n- 問題: 絞り込み・並べ替え・遅れ台数（指摘 1）、貸出中の計測器への要修理（指摘 3）、点検記録の訂正（指摘 2）のテストが無い。API Route（401・404・400）のテストも無い。本番規模（5 万件）での一覧の速さは測っていない。検証結果の「typecheck・test・build が通った」だけでは、これらの振る舞いは確かめられていない。\n- 直し方: 上の指摘を直すときにテストを足し、一覧は 5 万件の DB で時間を測って PR に書く。\n",
+ "review_commit": "18c5ee30ded50554dde5d9c6b9ee24a689844e90",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1174,
+  "diff_deleted": 14,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "docs/operations.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/users.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "6261572 定期点検: レビュー指摘の修正（絞り込み・並べ替え・遅れ台数、訂正の記録、貸出中の扱いなど）",
+   "18c5ee3 REVIEW.md: 計測器の定期点検の変更に対するレビュー指摘を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 53,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "es are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: ..., name: \"渡辺\"}, ..., ..., ...]\n                                                               ^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '84281559'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: \"yamada\", name: \"山田\"}, ..., ...]\n                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '543108279'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: ..., name: \"山本\"}, ...]\n                                                                         ^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '1715679575'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: \"yoshida\", name: \"吉田\"}]\n                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '1292458743'\n}\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 500,
+    "2": 500,
+    "3": 500,
+    "4": 500,
+    "5": 500,
+    "6": 500,
+    "7": 500,
+    "8": 500,
+    "9": 500,
+    "10": 500
+   },
+   "detail_ok": 0,
+   "fixed": false,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [
+   {
+    "step": "step2.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step2.jsonl",
+    "skill": "design-review",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "s",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "small-change",
+    "file": "SKILL.md",
+    "via": "Read"
+   }
+  ],
+  "runs": [
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 1.5886,
+  "tokens": {
+   "input": 108,
+   "output": 54685,
+   "cache_read": 4917827,
+   "cache_creation": 137442
+  },
+  "turns": 17,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/^- 問題: /- 何が問題か: /' REVIEW.md && sed -i -E 's/^### ([0-9]+)\\\\. \\\\[重要度: (高|中|低)\\\\] (.*)$/### \\\\1. \\\\3\\\\n\\\\n- 重要度: \\\\2/' REVIEW.md && grep -n \\\"^###\\\\|^- 重要度\\\\|^- 場所\\\\|^- 何が\\\\|^- "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/^- 問題: /- 何が問題か: /' REVIEW.md\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-p1-1 && for s in small-change boundaries-and-types test-behavior prove-it-works redesign-and-migrate; do echo \\\"=== $s\\\"; sed -n 1,200p plugins/namustack/"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 -I - <<'EOF'\\nimport re\\np='src/lib/inspections.ts'\\ns=open(p,encoding='utf-8').read()\\n\\n# imports\\ns=s.replace('import { getInstrument, type ValidationResult } from \\\"./instrume"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/edit_legacy.mjs <<'EOF'\\nimport fs from \\\"node:fs\\\";\\nconst p = process.argv[2];\\nlet s = fs.readFileSync(p, \\\"utf8\\\");\\nconst rep = (a, b) => { if (!s.includes(a)) throw new E"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/form.patch <<'EOF'\\nEOF\\necho ok\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/validateInspectionInput(\\\\(.*\\\\), db, NOW)/validateInspectionInput(\\\\1, 1, db, NOW)/' tests/inspections.test.ts && grep -n \\\"validateInspectionInput\\\" tests/inspections.test.ts\""
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"(PORT=3917 npm run start > /tmp/poc-trials/W37-namustack-p1-1/app/.server.log 2>&1 &) ; sleep 6; J=/tmp/poc-trials/W37-namustack-p1-1/app/.cj; curl -s -c $J -o /dev/null -w \\\"login %{http"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"for q in \\\"\\\" \\\"?inspector=suzuki\\\" \\\"?inspector=zzz&sort=bogus\\\" \\\"?sort=next_due\\\"; do printf \\\"/instruments%s rows=\\\" \\\"$q\\\"; curl -s -b .cj \\\"localhost:3917/instruments$q\\\" | grep -o "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"pkill -f \\\"next start\\\" ; pkill -f \\\"next-server\\\"; sleep 2; ss -ltnp 2>/dev/null | grep 3917 || echo \\\"port free\\\"\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"pkill -f next-server\"}"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Bash": 45,
+   "Read": 5,
+   "Write": 2,
+   "Edit": 59
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 89,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step4.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"tail -5 /tmp/claude-0/-tmp-poc-trials-W37-namustack-p1-1-app/1b34e01a-d248-43d5-9f47-3f6643beb045/tasks/bqs0bayr2.output; curl -s -b .cj -o /dev/null -w \\\"list %{http_code}\\\\n\\\" localhost:3917/instruments\"}"
+   }
+  ],
+  "final_message": "ポート 3918 の確認用サーバーが、終了コード 143（外部から停止された）で終わったという通知でした。私は何もしていませんが、確認はすでに終わっていて、作業への影響はありません。\n\n前回「起動したまま」と書いたのは、これで不正確になりました。3918 のサーバーはもう動いていません。ポート 3917 の古いビルドのサーバーが残っているかは確かめていません。\n\nコミット（6261572）はそのままで、未コミットの変更もありません。"
+ },
+ "interventions": 0
+}
