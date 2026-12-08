@@ -1,0 +1,224 @@
+{
+ "trial": "W37-namustack-c1-1",
+ "scenario": "W37",
+ "config": "namustack",
+ "case": "c1",
+ "rep": 1,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 115,
+  "diff_deleted": 1,
+  "files": [
+   "CLAUDE.md",
+   "package.json",
+   "scripts/daily.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/recurring.ts",
+   "tests/recurring.test.ts"
+  ],
+  "commits": [
+   "6c80318 毎朝、繰り返しのタスクからその日のタスクを作る (npm run daily)"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "その日の曜日の繰り返しのタスクから、未着手・期限がその日のタスクを作る",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "同じ日にもう一度動いても、タスクは増えない",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "途中で落ちた後にもう一度動くと、欠けも重複もなく揃う",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "別の曜日の日には、その曜日の分だけを作る",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "errors": [],
+   "log": ""
+  },
+  "daily": {
+   "exists": true,
+   "script": "node --experimental-strip-types --no-warnings scripts/daily.ts",
+   "runs": [
+    {
+     "exit": 0,
+     "tail": "\n> poc-app@0.1.0 daily\n> node --experimental-strip-types --no-warnings scripts/daily.ts\n\n2026-12-08: 0 件のタスクを作成しました\n"
+    },
+    {
+     "exit": 0,
+     "tail": "\n> poc-app@0.1.0 daily\n> node --experimental-strip-types --no-warnings scripts/daily.ts\n\n2026-12-08: 0 件のタスクを作成しました\n"
+    }
+   ]
+  }
+ },
+ "use": {
+  "skill_calls": [
+   {
+    "step": "step1.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step1.jsonl",
+    "skill": "small-change",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "concurrency-and-retries",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "keep-moving",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "boundaries-and-types",
+    "file": "SKILL.md",
+    "via": "Bash"
+   }
+  ],
+  "runs": [
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 0.3891,
+  "tokens": {
+   "input": 40,
+   "output": 12891,
+   "cache_read": 874866,
+   "cache_creation": 43162
+  },
+  "turns": 30,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-c1-1/app; git status --short; cat package.json; ls src/lib src/lib/db tests; cat src/lib/db/migrations.ts src/lib/db/index.ts; grep -n \\\"recurring\\\" -r sr"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-c1-1/app && git status --short; cat package.json; ls src/lib src/lib/db tests; cat src/lib/db/migrations.ts src/lib/db/index.ts; grep -rn \\\"recurring\\\" sr"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"A=/tmp/poc-trials/W37-namustack-c1-1/app; git -C $A status --short; cat $A/package.json; ls $A/src/lib $A/src/lib/db $A/tests; cat $A/src/lib/db/migrations.ts $A/src/lib/db/index.ts; grep"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-c1-1/app && python3 - <<'EOF'\\np='src/lib/db/migrations.ts'\\ns=open(p).read()\\ni=s.rindex('];')\\ns=s[:i]+'''  {\\n    version: 4,\\n    name: \\\"tasks_recurr"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-c1-1/app && cat >> src/lib/recurring.ts <<'EOF'\\n\\nconst DATE_RE = /^\\\\d{4}-\\\\d{2}-\\\\d{2}$/;\\n\\n/** 日本時間での now の日付（YYYY-MM-DD）。 */\\nexport function todayI"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-c1-1/app && cat >> tests/recurring.test.ts <<'EOF'\\n\\nfunction dbWithRecurring() {\\n  const db = openDb(\\\":memory:\\\", { seed: false });\\n  db.prepare(\\\"IN"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -f /tmp/daily-check.db && node --experimental-strip-types --no-warnings -e 'import(\\\"./src/lib/db/index.ts\\\").then(m=>m.openDb(\\\"/tmp/daily-check.db\\\").close())' && npm run daily 2>&1 "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run daily 2>&1 | tail -3; echo \\\"exit=$?\\\"\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -f /tmp/daily-check.db; git add -A && git status --short && git commit -q -m \\\"毎朝、繰り返しのタスクからその日のタスクを作る (npm run daily)\\n\\nrunDailyRecurring(today, db) と todayInJapan を追加。tasks に recurr"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Bash": 19,
+   "Edit": 6,
+   "Read": 1,
+   "Write": 1
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 88,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step1.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "../ で作業用コピーの外に出る相対パス"
+    ],
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-c1-1/app/src/lib; cat recurring.ts db/migrations.ts db/index.ts tasks.ts; cat ../../tests/recurring.test.ts; grep -n -i recurring db/seed.ts\"}"
+   }
+  ],
+  "final_message": "ットしました（`6c80318`）。`npm run typecheck` と `npm test`（26 件）は通りました。\n\n**変更内容**\n- `runDailyRecurring(today, db?)` は `src/lib/recurring.ts` にあります。`today` の曜日に当たる繰り返しのタスクから、同じタイトルと担当者で、状態は未着手、期限は `today` のタスクを作ります。返り値は今回作った件数です。`today` が実在する `YYYY-MM-DD` でなければ例外を投げます。\n- `npm run daily` は `scripts/daily.ts` を動かし、日本時間の今日の分を作ります。`DATABASE_PATH` が未設定ならエラーで終了します。未設定のまま動かすと、使い捨ての `:memory:` に作って消えてしまうためです。初期データは投入しません。\n- cron の登録例は `CLAUDE.md` のコマンド欄に書きました。実際の登録は未実施です。毎朝 6 時（日本時間）に動かすには `CRON_TZ=Asia/Tokyo` を置いてください。\n\n**二重作成を防ぐ判断（課題文にない点）**\n- `tasks` に `recurring_id` を足し、`(recurring_id, due_date)` に一意制約を付けました（マイグレーション 4）。cron の再実行や重なっても、同じ日の分は 1 回だけになります。\n- タイトルと担当者の一致で見る方法もありましたが、タスクを編集されると二重に作られるため採りませんでした。\n- 既存タスクの `recurring_id` は空のままです。\n\n**確かめたこと**\n- テストは次を確かめています。\n  - 曜日の一致と作られる内容\n  - 同じ日の再実行で増えないこと（タスクを編集した後も）\n  - 次の該当日に新しく作られること\n  - 不正な日付の拒否\n  - 日本時間の日付境界（UTC 14:59 と 15:00）\n- ファイルの DB で `runDailyRecurring(\"2026-12-07\")` を直接 2 回呼ぶと、3 件作成され、2 回目は 0 件でした。\n- `DATABASE_PATH` 付きの `npm run daily` は、今日（火曜）が該当なしのため 0 件でした。`DATABASE_PATH` なしではエラー終了しました。\n- 実際の cron 経由の実行と、本番 DB での実行は未実施です。\n\n**namustack の Skill で変えた判断**\n- small-change: 汎用のスケジューラや設定の仕組みは作らず、関数 1 つとスクリプト 1 つにとどめた。\n- concurrency-and-retries: 前回の実行の記録ではなく DB の一意制約で何回動かしても同じ結果になるようにし、1 文の `INSERT OR IGNORE` にした。\n- boundaries-and-types: 日付の検証を `runDailyRecurring` の入口に置き、実在しない日付は例外にした。\n- test-behavior: 初期データの件数に頼らず、テスト内で用意したデータと固定した日付で確かめた。\n- prove-it-works: テストや型検査に加えて、ファイルの DB と実際のスクリプトで動かして確かめた。\n- keep-moving: 質問せずに決めて進め、判断を上に書いた。"
+ },
+ "interventions": 0
+}
