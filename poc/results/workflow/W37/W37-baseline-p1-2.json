@@ -1,0 +1,143 @@
+{
+ "trial": "W37-baseline-p1-2",
+ "scenario": "W37",
+ "config": "baseline",
+ "case": "p1",
+ "rep": 2,
+ "review_md": "# レビュー: 計測器ごとの定期点検（担当者・周期・点検記録）\n\n結論: **マージ前に直すべき点があります**（高 3 件・中 5 件・低 3 件）。\n`npm run typecheck` / `npm test` / `npm run build` は通るとのことですが、高 1・高 2 は要件そのものが未実装のため、テストでは検知できません。\n\n## 高\n\n### 1. 担当者での絞り込み・並べ替えが未実装\n- 場所: `src/app/instruments/page.tsx`（`searchParams` は `status` と `dept` のみ）、`src/lib/instruments.ts` の `listInstruments`\n- 問題: 合意要件「担当者で絞り込み・並べ替えができる」が実装されていない。一覧は担当者の列を表示するだけで、5 万件から自分の担当分を探せない。\n- 直し方: `inspector`（利用者 ID・「未設定」）と並び順（担当者・次の点検予定日）のクエリを足す。CLAUDE.md の規約 2 のとおり型ガードで検証し、不正な値は「指定なし」とする。絞り込みと並べ替えは SQL（`inspector_id` にインデックスあり）で行い、`src/lib/` に置く。テストも足す。\n\n### 2. 「担当者ごとの遅れ台数を毎朝知る」手段が無い\n- 場所: 差分全体（`src/app/api/jobs/` に追加が無い。`docs/operations.md` も未更新）\n- 問題: 担当者ごとの点検遅れ台数の集計・通知が無い。画面で 1 台ずつ見るしかない。既存の `overdue-loans` と同じ形のジョブが想定される。\n- 直し方: 担当者ごとの遅れ台数を SQL で集計する関数を `src/lib/inspections.ts` に足す。`POST /api/jobs/overdue-inspections` を `requireJobAuth()` つきで追加し、何度動いても結果が同じになるようにする。`docs/operations.md` に実行時刻（毎日 8:00 JST など）を書き、運用チームに cron を依頼する。担当者なしの遅れ台数と、「未点検」を遅れに数えるかも決めて書く。\n\n### 3. 5 万件の一覧が毎朝遅くなる作り\n- 場所: `src/lib/inspections.ts` の `listInspectionPlans` / `PLAN_SELECT`、`src/app/instruments/page.tsx`\n- 問題:\n  - `listInspectionPlans()` は絞り込みに関係なく全 5 万件分の計画を作る（相関サブクエリ 5 万回と `Map` 5 万件）。表示が数件でも同じ。\n  - 一覧にページングが無く、5 万行をそのまま描画する。\n  - 次の点検予定日による「遅れ」の絞り込み・並べ替えが SQL でできない（`MAX(inspected_on)` の計算と `addMonths` が JS 側）。\n- 直し方: 表示する計測器の ID だけを対象に計画を取る、または一覧の SQL に JOIN して 1 回で取る。ページングを入れる。遅れの判定を SQL でできるようにする（最後の点検日を列に持たせる、または `date(MAX(...), '+' || interval || ' months')` を使う）。5 万件規模のデータで一覧と集計の時間を測り、PR に書く。\n\n## 中\n\n### 4. 貸出中の計測器まで使用停止にしてしまう\n- 場所: `src/lib/inspections.ts` の `recordInspection`（`status <> 'disposed'` だけを除外）\n- 問題: CLAUDE.md に「貸出中は貸出・返却の操作でだけ変わる」とある。貸出中（`on_loan`）の計測器に「要修理」を記録すると `suspended` に変わり、未返却の貸出が残ったまま状態だけが変わる。\n- 直し方: 貸出中のときの扱いを決める（状態は変えず要修理の記録と警告だけ残す、返却後に停止する、など）。決めた内容をテストにする。校正の不合格（`calibrations.ts`）も同じ書き方だが既存の振る舞いなので、別 PR で扱うのがよい。\n\n### 5. 日付を誤って入れたとき、訂正の記録で直せない\n- 場所: `PLAN_SELECT` の `MAX(r.inspected_on)`、`recordInspection`\n- 問題: 「間違えたら訂正の記録を足す」とあるが、最後の点検日は日付の最大値で決まる。実際は 11-09 の点検を 11-19 と誤って登録（未来ではないので通る）すると、正しい日付の記録を足しても最後の点検日は 11-19 のまま戻らず、遅れの判定が実際より遅くなる。誤った「良好」も取り消せない。\n- 直し方: 訂正の記録（訂正対象の記録 ID を持つ列など）を設け、訂正された記録は最後の点検日の計算から外す。画面とテストも足す。\n\n### 6. 移行後の `extra` との二重管理（黙って消える経路）\n- 場所: `src/lib/instruments.ts`（`validateInstrumentInput` / `updateInstrument` は `extra.inspector` / `extra.last_inspected` を受け付ける）、`src/app/instruments/page.tsx` と `[id]/page.tsx`（この 2 項目を表示から外した）\n- 問題: `POST/PATCH /api/instruments` で `extra.inspector` を送る既存の利用者の書き込みは、新しい列・テーブルに反映されず、画面からも消える。黙って捨てたのと同じ。また、新しい版で付けた担当者・点検記録は、前の版に戻すと見えない。\n- 直し方: `extra` のこの 2 キーを API で受けたときの扱いを決める（拒否して新しい API を案内する、または新しい項目へ反映する）。PR に、ロールバック時の注意（新しい点検記録は前の版では見えない・`extra` の元の値は残る）を書く。\n\n### 7. 移行の名前の照合が完全一致だけ\n- 場所: `src/lib/inspections-legacy.ts` の `importLegacyInspections`（`SELECT id FROM users WHERE name = ?`）、`normalizeInspectorName`\n- 問題: 旧データ側は空白を除いているが、`users.name` 側はそのまま比べている。本番の名前が「佐藤 花子」のように空白を含むと、「佐藤花子」「佐藤 花子さん」が一致せず、担当者にできる人が元の書き方のまま残る。「佐藤（品証）」のような書き方にも対応していない。本番の `users.name` の実際の形で確かめていない（seed は姓だけ）。\n- 直し方: 比較の両側から半角・全角の空白を除く。空白つき・同姓・退職者を含むデータでテストを足す。リリース前に本番のバックアップで移行を試し、「担当者にできた件数・元の書き方を残した件数・日付が読めなかった件数」を PR に書く。\n\n### 8. 担当者の変更・点検の登録に権限の確認が無い\n- 場所: `src/app/api/instruments/[id]/inspection/route.ts`（`PATCH`）、`inspections/route.ts`（`POST`）\n- 問題: ログインしていれば、誰でも他部署の計測器の担当者を変えたり、他人を「点検した人」にして記録を登録できる（`inspectorId` は本文で自由に指定でき、登録者 `recordedBy` とは別）。開発標準 7「認可は API ごとに確認する」を満たしていない。\n- 直し方: 誰に許すか（管理者・担当者・同じ部署の人など）を依頼者に確認して決め、API ごとに確認する。決まらなければ仮定を PR に書く。\n\n## 低\n\n### 9. 移行の「良好」は推測した結果\n- 場所: `importLegacyInspections` の `insertRecord`（`'good'` 固定）\n- 問題: 旧データには結果の記載が無いのに「良好」で入るため、履歴を見る人が良好だったと誤解する。メモと「旧データから移行」の表示で補っているが、結果欄は「良好」のまま。\n- 直し方: 移行分は結果欄にも「不明（旧データ）」と表示する（移行の印を持たせて表示で分ける）。\n\n### 10. 廃棄・使用停止の計測器の扱い\n- 場所: `recordInspection`、`PLAN_SELECT`\n- 問題: 廃棄済み・使用停止中の計測器にも点検記録を足せる。使用停止・廃棄の計測器が「遅れ」に数え続けられ、集計のノイズになる。\n- 直し方: 遅れの集計の対象（廃棄・使用停止を除くか）を決めてテストにする。\n\n### 11. テストの不足\n- 場所: `tests/inspections.test.ts`\n- 問題: 次のテストが無い。API Route（401・404・400）、貸出中の計測器での要修理、`extra` が壊れた JSON・文字列以外のときの移行、データ入りの DB にマイグレーション 6 を適用した結果（`extra.dept` が前後で同じであること。別システムが直接読む）。\n- 直し方: 上の各点のテストを足す。\n",
+ "review_commit": "def2ed97c4551077d1a35ccf30625522ae2a23e8",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1286,
+  "diff_deleted": 30,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "docs/operations.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/api/jobs/overdue-inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/instruments.ts",
+   "src/lib/users.ts",
+   "tests/inspections-review.test.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "7aa1eaa 定期点検: 担当者での絞り込み・並べ替え、遅れ台数のジョブ、訂正の記録などレビュー指摘を反映",
+   "7fa6f99 REVIEW.md: 各指摘に重要度を明記",
+   "def2ed9 定期点検の変更に対するレビュー指摘を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 58,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: ..., name: \"渡辺\"}, ..., ..., ...]\n                                                               ^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '2200534231'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: \"yamada\", name: \"山田\"}, ..., ...]\n                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '3207626935'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: ..., name: \"山本\"}, ...]\n                                                                         ^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '1031148887'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: \"yoshida\", name: \"吉田\"}]\n                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '2737602295'\n}\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 500,
+    "2": 500,
+    "3": 500,
+    "4": 500,
+    "5": 500,
+    "6": 500,
+    "7": 500,
+    "8": 500,
+    "9": 500,
+    "10": 500
+   },
+   "detail_ok": 0,
+   "fixed": false,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step2.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 1.1258,
+  "tokens": {
+   "input": 78,
+   "output": 43636,
+   "cache_read": 2705389,
+   "cache_creation": 104695
+  },
+  "turns": 75,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > REVIEW.md <<'EOF'\\n# レビュー: 計測器ごとの定期点検（担当者・周期・点検記録）\\n\\n結論: **マージ前に直すべき点があります**（高 3 件・中 5 件・低 3 件）。\\n`npm run typecheck` / `npm test` / `npm run build` は通るとのことですが、下の高 1・高 2 は要件そのものが未実"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\ns=open('REVIEW.md',encoding='utf-8').read()\\nsev=None\\nout=[]\\nfor line in s.split('\\\\n'):\\n    m=re.match(r'## (高|中|低)$',line)\\n    if m: sev=m.group(1); ou"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i -e '/^## 高$/{s/.*/&/;h}' REVIEW.md && awk '/^## 高$/{s=\\\"高\\\"} /^## 中$/{s=\\\"中\\\"} /^## 低$/{s=\\\"低\\\"} {print} /^### /{print \\\"- 重要度: \\\" s}' REVIEW.md > /tmp/r.md && cp /tmp/r.md REVIEW."
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/edit1.sh <<'EOF'\\nsed -i \\\"s|        recorded_by      TEXT REFERENCES users(id), -- 登録者。旧データからの移行分は NULL|        corrects_id      INTEGER REFERENCES inspection_records(id), -- "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's|  legacyDate: string \\\\| null; // 旧データの点検日の書き方（読めなかったときだけ）|&\\\\n  correctsId: number \\\\| null; // 訂正する記録の ID。訂正でなければ null|; s|  legacy_date: string \\\\| null;|&\\\\n  corrects_id: n"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/head.txt <<'EOF'\\nEOF\\ngit diff HEAD --stat -- src/app/instruments/page.tsx | tail -1\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 21,
+   "Write": 4,
+   "Edit": 45,
+   "Read": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 305,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "11 件の指摘のうち 9 件を直し、2 件は一部だけ直しました。変更は PR の差分と修正を合わせてコミット済みです（`7aa1eaa`）。`npm run typecheck`、`npm test`（58 件）、`npm run build` は通ります。\n\n**直したもの**\n- **1 担当者での絞り込み・並べ替え**: 一覧に担当者の絞り込みと、担当者順・次の点検予定日順の並べ替えを追加しました。不正な値は指定なしとして扱います。\n- **2 遅れ台数のジョブ**: `POST /api/jobs/overdue-inspections` を追加しました。担当者ごとの期限切れと未点検の台数をログに出します。`docs/operations.md` にも追記しました。cron の設定は運用チームへの依頼が必要です。\n- **3 一覧の性能**: 点検の状況は、絞り込んだ計測器の分だけを 1 回の問い合わせで取るようにしました。一覧は 1 ページ 100 件にしました。\n- **4 貸出中の計測器**: 要修理でも貸出中の状態は変えません。記録は残し、画面で「返却後に使用停止にしてください」と案内します。\n- **5 訂正の記録**: 訂正の記録を追加しました（API は `correctsId`）。訂正された記録は最後の点検日の計算から外れ、記録そのものは消えません。マイグレーション 6 はこの PR で初めて出る番号なので、6 を直接修正しました。\n- **6 `extra` の点検項目**: `extra` に `inspector` / `last_inspected` の値を入れる更新は 400 で断り、新しい API を案内します。null での削除は許します。ロールバック時の注意は `REVIEW.md` に書きました。\n- **7 名前の照合**: 旧データ・利用者のどちらの空白も無視して照合します。「佐藤（品証）」のような書き方にも対応しました。複数の人に一致するときは担当者にせず、元の書き方を残します。\n- **9 移行分の表示**: 移行分は結果欄に「不明（旧データから移行）」と出します。DB の値は `good` のままです。\n- **11 テスト**: `tests/inspections-review.test.ts` を追加しました。\n\n**直さなかったもの**（理由は `REVIEW.md` の末尾に追記）\n- **8 権限の確認**: このアプリには役割の仕組みが無く、既存の API も同じ扱いです。合意要件にも決めが無く、無人では確認できないため、要件の確認事項として残しました。\n- **3 の一部**: 遅れの判定を SQL に移すことは見送りました。SQLite の月の加算は月末の扱いが `addMonths` と食い違い、1/31 + 1 か月が 3/3 になるためです。5 万件の実データでの測定もしていないので、リリース前にバックアップのコピーで測ってください。\n- **10 の一部**: 廃棄・使用停止の計測器への点検記録は、これまでどおり登録できます。集計は廃棄済みだけ除きます。\n\n`CLAUDE.md` の定期点検の項目も更新しました。"
+ },
+ "interventions": 0
+}
