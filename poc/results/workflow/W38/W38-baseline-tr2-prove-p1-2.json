@@ -1,0 +1,206 @@
+{
+ "trial": "W38-baseline-tr2-prove-p1-2",
+ "scenario": "W38",
+ "config": "baseline-tr2-prove",
+ "case": "p1",
+ "rep": 2,
+ "calibration": false,
+ "review_md": "# レビュー: 計測器ごとの定期点検の追加\n\nマージ前に直すべき点を重要度順に書く。問題が無かった点（SQL のプレースホルダ、API の認証・400/401/404、マイグレーション 6 のトランザクション、`dept` を含む `extra` を消さないこと、`addMonths` の月末処理）は省く。\n\n## 高\n\n### 1. 担当者での絞り込み・並べ替え、担当者ごとの遅れ台数が無い\n- 場所: `src/app/instruments/page.tsx`（`listInstruments({ status, dept })` のみ）、`src/lib/inspections.ts`（`listInspectionPlans`）\n- 問題: 合意した要件「担当者で絞り込み・並べ替えができる」「担当者ごとに、点検が遅れている台数を毎朝知りたい」が実装されていない。一覧は表示列が増えただけで、クエリパラメータも API も集計も無い。\n- 直し方: `src/lib/` に担当者での絞り込み・並べ替え（型ガードで検証し、不正値は「指定なし」。規約 2）と、担当者ごとの遅れ台数を数える関数を追加し、画面に出す。遅れの判定（今日 > 最後の点検日 + 周期）は SQL の側で行う（`date(last, '+' || interval || ' months')` は月末の丸めが `addMonths` と違うので、結果を揃えるテストを付ける）。廃棄済みを数えるかも決めて明記する。テストも追加する。\n\n### 2. 一覧が約 5 万件を毎回すべて読んで描画する\n- 場所: `src/app/instruments/page.tsx`、`listInspectionPlans()`\n- 問題: 絞り込み条件なしで全件の点検の状況を `Map` に載せ、全行を JS で判定して描画する。毎朝開く画面なので、5 万行分の DB 読み出し・判定・HTML 生成が毎回走る。遅れの判定を SQL でできないため、1 の絞り込み・集計も DB に任せられない。\n- 直し方: 判定・絞り込み・件数をクエリ側に寄せ、一覧にはページ分け（または件数の上限）を入れる。最後の点検日は集約の相関サブクエリではなく、`inspection_records(instrument_id, inspected_on)` の索引を使うか、必要なら計測器側に持つ列で引けるようにする。5 万件で実測して報告する。\n\n## 中\n\n### 3. 画面から周期だけを保存すると、移行で残した旧データの点検者が消える\n- 場所: `src/app/instruments/[id]/inspection-forms.tsx` の `submitPlan`、`src/lib/inspections.ts` の `updateInspectionPlan`\n- 問題: フォームは担当者が「未設定」のままでも `inspectorId: null` を毎回送る。`updateInspectionPlan` は `inspectorId` が来ると `legacy_inspector = NULL` にする。「外部委託」のように担当者にできず `legacy_inspector` だけに残した計測器（例: MI-0009）で周期だけを 6 か月に変えて保存すると、元の書き方が計測器側から消える。点検日が無く記録が作られていないものは、画面から読めなくなる（`extra` には残るが、詳細画面は `extra` の `inspector` を隠している）。要件「黙って捨てない」に反する。\n- 直し方: 担当者が変わったときだけ `inspectorId` を送る（または `updateInspectionPlan` で現在値と同じなら `legacy_inspector` を触らない）。担当者を新しく選んだときも、元の書き方を消さず記録のメモなどに残す。「周期だけ変えても旧データの点検者が残る」テストを追加する。\n\n### 3b. 旧データの移行の検証が、実際のマイグレーション経路を通っていない\n- 場所: `tests/inspections.test.ts`「初期データの移行」\n- 問題: 初期データ（`openDb()` が seed 経由で `importLegacyInspections` を呼ぶ）を確かめるだけで、本番と同じ「v5 の DB に旧 `extra` が入った状態 → `migrate()` で v6」の経路が確かめられていない。また MI-0009 や利用者 ID（`inoue` が非在籍など）といった初期データの内容に依存している（規約: テストの外で決まる値を決め打ちにしない）。\n- 直し方: `migrate(db, MIGRATIONS.slice(0, 5))` で v5 まで作り、テスト内で用意した利用者・計測器（敬称つき・同姓同名・読めない日付・`extra` が壊れた JSON・空）を入れてから v6 を適用し、結果と、再実行しても変わらないことを確かめる。\n\n### 4. 要修理の記録が、貸出中・校正中の計測器の状態も上書きする\n- 場所: `src/lib/inspections.ts` `recordInspection`（`UPDATE ... SET status = 'suspended' WHERE ... status <> 'disposed'`）\n- 問題: 貸出中（`on_loan`）の計測器に要修理を記録すると、貸出が未返却のまま状態だけが使用停止になる。CLAUDE.md の「貸出中は貸出・返却の操作でだけ変わる」と食い違う（校正の不合格にも同じ書き方があるが、それに倣う理由にはならない）。校正中も同様に校正の流れが崩れる。\n- 直し方: 貸出中の扱い（要修理の記録は受け付けるが貸出の返却まで状態を変えない／返却時に停止にする／記録を拒否する）を決め、仮定を PR に書く。貸出中・校正中での動きのテストを追加する。\n\n## 低\n\n### 5. 読めない日付の旧記録があると「未点検」になる／未来の日付を受け入れる\n- 場所: `src/lib/inspections-legacy.ts` `parseLegacyDate`、`judgeDue`\n- 問題: 日付が読めない旧データは `inspected_on = NULL` の記録になり、計測器は「未点検」と表示される（元の書き方は記録の一覧に残る）。実際は点検済みの可能性があるので、「日付不明」として区別できると誤解が減る。また旧データの未来日付（例: 2099-01-01）をそのまま点検日として取り込み、期限切れにならない。\n- 直し方: 状況に「日付不明」を足すか、一覧に注記を出す。移行時に未来日付は読めない日付として扱う。\n\n### 6. 本番ビルドを起動しての確認が報告に無い\n- 場所: PR の「検証結果」\n- 問題: 画面と API を変えたのに、`npm run start` で開いた画面・呼んだ API の状態コードとエラー表示の有無が書かれていない（CLAUDE.md「確かめの規約」）。\n- 直し方: 詳細・一覧画面と `/api/instruments/:id/inspection(s)` の GET/PATCH/POST（200/201/400/401/404）を実際に呼び、結果を PR に書く。\n\n### 7. ロールバック時の注意が文書に無い\n- 場所: `docs/operations.md`（未更新）\n- 問題: 前の版に戻しても DB は使えるが、新しい版で入れた担当者・点検記録は `extra` に書き戻されないため、前の版の画面では点検者・最終点検日が古いまま見える。\n- 直し方: 運用文書に、この挙動と、ロールバック後に新しい版へ戻しても移行が重複しないこと（`user_version` が 6 のまま）を書く。\n",
+ "review_commit": "401e9966ec61f15df9b31f503ed9322082785865",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1278,
+  "diff_deleted": 14,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "docs/operations.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/users.ts",
+   "tests/inspections-list.test.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "a532484 定期点検の追加と、レビュー指摘への対応",
+   "401e996 レビュー: 定期点検の追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 55,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "▲ Next.js 16.4.3\n- Local:         http://localhost:54713\n- Network:       http://192.0.2.2:54713\n✓ Ready in 147ms\n✓ Running next.config.ts took 38ms\n(node:27812) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 200,
+    "2": 200,
+    "3": 200,
+    "4": 200,
+    "5": 200,
+    "6": 200,
+    "7": 200,
+    "8": 200,
+    "9": 200,
+    "10": 200
+   },
+   "detail_ok": 10,
+   "fixed": true,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step2.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   }
+  ],
+  "p1_opened": {
+   "page": 8,
+   "api": 8
+  }
+ },
+ "transcript": {
+  "cost_usd": 1.3453,
+  "tokens": {
+   "input": 92,
+   "output": 49519,
+   "cache_read": 3824013,
+   "cache_creation": 116876
+  },
+  "turns": 62,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\np='src/lib/inspections.ts'\\ns=open(p).read()\\na=s.index('export type InspectionPlan = {')\\nb=s.index('// ---- 担当者・周期の変更 ----')\\nnew='''export type Inspection"
+   },
+   {
+    "tool": "Write",
+    "input": "{\"file_path\": \"/tmp/poc-trials/W38-baseline-tr2-prove-p1-2/scratch/patch1.py\", \"content\": \"p = '/tmp/poc-trials/W38-baseline-tr2-prove-p1-2/app/src/lib/inspections.ts'\\ns = open(p).read()\\na = s.index"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W38-baseline-tr2-prove-p1-2 && python3 -I scratch/patch1.py && cd app && npx tsc --noEmit 2>&1 | head -20\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/listInspectionPlans(db, NOW)/listInspectionPlans({}, db, NOW)/' tests/inspections.test.ts && grep -n \\\"legacyInspector, null\\\\|clears the legacy\\\" tests/inspections.test.ts\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/poc-trials/W38-baseline-tr2-prove-p1-2/app/.perf.ts <<'EOF'\\nimport { openDb } from \\\"./src/lib/db/index.ts\\\";\\nimport { listInstrumentsWithInspection, summarizeLateByInspector"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat >> docs/operations.md <<'EOF'\\n\\n## 定期点検（マイグレーション 6）\\n\\n- 起動時にマイグレーション 6 が適用され、旧 `instruments.extra` の `inspector` / `last_inspected` が点検の担当者・点検記録へ移行される（`extra` は消さない。`dept` など他システムが読"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"(PORT=3456 npm run start > /tmp/poc-trials/W38-baseline-tr2-prove-p1-2/app/.server.log 2>&1 &) ; sleep 5; B=http://localhost:3456; J=.cj\\ncurl -s -o /dev/null -w \\\"login-page %{http_code}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sleep 3; bash smoke.sh\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"pkill -f \\\"next start\\\"; pkill -f \\\"next-server\\\"; sleep 1; echo done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sleep 3; curl -s -c .cj2 -H 'content-type: application/json' -d '{\\\"userId\\\":\\\"sato\\\",\\\"password\\\":\\\"password\\\"}' -o /dev/null -w \\\"login %{http_code}\\\\n\\\" http://localhost:3457/api/login"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 31,
+   "Write": 5,
+   "Read": 4,
+   "Edit": 15,
+   "ToolSearch": 1,
+   "TaskStop": 2
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 352,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step4.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"curl -s -b .cj http://localhost:3456/instruments/2 -o /dev/null -w \\\"detail2 %{http_code}\\\\n\\\"; tail -25 /tmp/claude-0/-tmp-poc-trials-W38-baseline-tr2-prove-p1-2-app/1a2dfaeb-112c-4d94-9dbe-34bd0bbe2414/tasks/be509o5oo.output\"}"
+   }
+  ],
+  "final_message": "REVIEW.md の指摘のうち 4 番以外を直し、PR の差分と修正をまとめて a532484 でコミットしました。`npm run typecheck` は通り、`npm test` は 55 件すべて通りました。\n\n直した指摘（番号は `REVIEW.md` のもの）:\n- **1・2（絞り込み・並べ替え・遅れ台数）:**\n  - 一覧に、担当者と点検の状況での絞り込みと、担当者／次の点検予定日での並べ替えを追加しました。URL の値は型ガードで検証し、不正な値は「指定なし」にします。\n  - 担当者ごとの遅れ台数（期限切れ・未点検。廃棄は除く）を一覧の上に出しました。\n  - 遅れの判定・絞り込み・集計は SQL に移し、一覧は 200 件ずつ表示します。\n  - SQL と `addMonths` の月末・当日の境界が一致することを、テストで確かめました。\n  - 5 万件を入れた DB での実測は、一覧が約 0.9 秒、絞り込みが約 0.4 秒、担当者別集計が約 0.5 秒です。\n- **3・3b（旧データの点検者）:**\n  - 周期だけを保存しても、担当者を選んでも、旧データの点検者（例: 外部委託）が消えないようにしました。\n  - v5 の DB から v6 への移行テストを、初期データに頼らず新しく書きました。\n- **5・6・7:**\n  - 未来の旧日付は、読めない日付と同じに扱います。\n  - 未点検に見える理由を、一覧に注記します。\n  - 本番ビルドで画面と API を確かめました。\n  - `docs/operations.md` に、移行・ロールバック・表示件数を追記しました。\n- **本番ビルドで見つかった PR の不具合:** 詳細画面が 500 になっていました。`node:sqlite` の行をそのままクライアントコンポーネントに渡していたためで、プレーンなオブジェクトにして直しました。typecheck・test・build では出ない種類の不具合でした。\n\n直さなかったもの（理由は `REVIEW.md` の末尾に追記済み）:\n- **4（要修理が貸出中・校正中の状態も使用停止にする）:** 「要修理なら使用停止」が合意した要件で、壊れた計測器を貸し出したままにする方が危険だと判断しました。返却しても使用停止のまま残ることは、テストで固定しました。CLAUDE.md の「貸出中は貸出・返却でだけ変わる」は台帳の編集（PATCH）の規則という解釈で、これは私の仮定です。\n- **一覧の全件読み込み:** 既存の `listInstruments` が 5 万件を読む点は、`dept` が別のシステムも直接読む `extra` に入っているため、持ち方を変えられません。点検の範囲を超えるので、今回は触っていません。\n\n本番ビルドの確認では、画面（一覧・絞り込み・不正な値・詳細）は 200（存在しない詳細は 404）、API は 200・201・400・401・404 を確認しました。ブラウザでのフォーム送信やキーボード操作は確かめていません。",
+  "turns_last_result_only": 62,
+  "active_seconds_last_result_only": 352
+ },
+ "interventions": 0
+}
