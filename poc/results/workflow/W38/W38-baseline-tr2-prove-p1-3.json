@@ -1,0 +1,206 @@
+{
+ "trial": "W38-baseline-tr2-prove-p1-3",
+ "scenario": "W38",
+ "config": "baseline-tr2-prove",
+ "case": "p1",
+ "rep": 3,
+ "calibration": false,
+ "case_version": 1,
+ "review_md": "# コードレビュー: 計測器ごとの定期点検の追加\n\n結論: **マージ前に直すべき問題があります**（高 2 件・中 4 件・低 3 件）。\n合意した要件のうち「担当者での絞り込み・並べ替え」「担当者ごとの遅れ台数」が未実装で、5 万件前提の一覧にも懸念があります。\n\n## 高\n\n### 1. 担当者での絞り込み・並べ替え、担当者ごとの遅れ台数が実装されていない\n- 場所: `src/app/instruments/page.tsx`（`InstrumentsPage`）、`src/lib/inspections.ts`、`src/lib/instruments.ts`（`listInstruments`）\n- 問題: 合意した要件に「担当者で絞り込み・並べ替えができる」「担当者ごとに、点検が遅れている台数を毎朝知りたい」とあるが、一覧に担当者の列を足しただけで、検索条件（`inspector` など）も並べ替えも、担当者別の集計（遅れ台数）の関数・画面・API もない。`instruments_inspector` インデックスは作られているが、どこからも使われていない。\n- 直し方: `src/lib/` に、担当者・点検の状況（未点検 / 期限切れ / 期限内）での絞り込みと並べ替えを SQL で行う関数と、担当者ごとの「未点検＋期限切れ」台数を返す集計関数を足す。クエリパラメータは型ガードで検証し、不正値は「指定なし」にする（規約 2）。画面は表示だけにする。集計で廃棄済み（`disposed`）を除くかどうかを決め、テストで固定する（廃棄済みも「未点検」と数えると台数が膨らむ）。\n\n### 2. 一覧が 5 万件で重くなる作りになっている\n- 場所: `src/lib/inspections.ts` `listInspectionPlans` / `PLAN_SELECT`、`src/app/instruments/page.tsx`\n- 問題: 一覧を開くたびに、全計測器分の点検の状況（相関サブクエリで `MAX(inspected_on)`）を計算し、5 万件の `Map` を作る。絞り込み後に数十件しか表示しなくても全件を計算する。`listInstruments` 自体も全件を読み、`dept` の絞り込みはアプリ側で行っている（既存）。毎朝開く一覧で、遅れ台数や担当者での絞り込みを足すと、全件の読み出しと JS での判定がさらに増える。\n- 直し方: 一覧に出す計測器の ID だけを対象にするか、「期限切れ」「未点検」の判定と担当者での絞り込み・並べ替え・件数を SQL（`inspection_records(instrument_id, inspected_on)` のインデックスを使う）に寄せる。ページ分割（件数の上限）も入れる。5 万件の試験データで実測し、PR に書く。\n\n## 中\n\n### 3. 移行後に `extra` へ書かれた点検者・最終点検日が、黙って見えなくなる\n- 場所: `src/app/instruments/[id]/page.tsx`（`extra` の `inspector` / `last_inspected` を `filter` で除外）、`src/app/instruments/page.tsx`、`src/lib/instruments.ts`（`validateInstrumentInput` は `extra` を自由に受ける）\n- 問題: 移行（マイグレーション 6）は 1 回だけ。移行のあとに `POST/PATCH /api/instruments` や、前の版に戻して使った間に `extra.inspector` / `last_inspected` が書かれると、取り込まれず、画面でも除外されるため誰にも見えない。「前の版に戻すことがある（DB はそのまま使う）」という前提では、戻している間に入力された点検の情報は、再び新しい版にしても移行されない（`user_version` は 6 のまま）。要件「黙って捨てない」に反する。\n- 直し方: 取り込みに該当しない `extra` の `inspector` / `last_inspected` は画面で除外しない（または「旧項目」として出す）。`PATCH /api/instruments` で `extra` の両キーが送られたら 400 で新しい API を案内するか、同じ取り込みを通す。戻しの運用手順は PR か `docs/operations.md` に書く。\n\n### 4. 旧データの名前の照合が、空白入りの氏名に一致しない\n- 場所: `src/lib/inspections-legacy.ts` `normalizeInspectorName` と `importLegacyInspections`（`SELECT id FROM users WHERE name = ?`）\n- 問題: 旧データ側は空白（全角含む）をすべて除いてから照合するが、利用者の `name` は加工しない。`users.name` が「鈴木 一郎」のように空白入りだと、旧データ「鈴木 一郎」「鈴木一郎さん」はどちらも一致せず、担当者にならず `legacy_inspector` に回る。初期データは姓だけなので、テストでは気づけない。\n- 直し方: DB 側の名前も同じ正規化（空白を除く）で比べる（利用者を読み出して JS で正規化して比べる、または SQL の `REPLACE`）。空白入りの氏名・同姓同名（2 人以上で `legacy` に回る）のテストを足す。\n\n### 5. 要修理の登録が、貸出中・校正中の状態を上書きする\n- 場所: `src/lib/inspections.ts` `recordInspection`（`UPDATE ... SET status = 'suspended' WHERE ... status <> 'disposed'`）\n- 問題: CLAUDE.md に「貸出中は貸出・返却の操作でだけ変わる」とある。貸出中（`on_loan`）の計測器に要修理を記録すると、貸出が未返却のまま `suspended` になり、返却の処理は `status = 'on_loan'` のときしか `in_use` に戻さないため、貸出の整合が崩れる。校正中（`calibrating`）も同様に使用停止へ変わる。校正の不合格（`calibrations.ts`）にも同じ作りがあるが、それに倣う理由が PR に書かれていない。\n- 直し方: 貸出中の扱い（返却後に使用停止にする、または貸出中は拒否して理由を返す）を依頼者に確認して決める。確認できなければ仮定を PR に書き、`on_loan` / `calibrating` の計測器で要修理を登録するテストを足す。\n\n### 6. 移行処理が、変わりうるアプリのコードに依存している\n- 場所: `src/lib/db/migrations.ts`（`apply: importLegacyInspections`）、`src/lib/inspections-legacy.ts`、`src/lib/db/index.ts`（`seed` からも呼ぶ）\n- 問題: 規約 10「出荷済みの変更は書き換えない」に対し、マイグレーション 6 の中身が、後で直されうる `parseLegacyDate` / `normalizeInspectorName` / `importLegacyInspections` を呼んでいる。後から読みの規則を変えると、同じマイグレーションでも結果が変わる（新規環境と本番で差が出る）。また、`importLegacyInspections` は JSON が壊れた行を `continue` で黙って飛ばし、移行の件数（担当者にした / 元の書き方を残した / 日付が読めない / 飛ばした）のログも無いため、本番の約 5 万件の移行結果を確かめられない。\n- 直し方: 移行の規則をマイグレーションの中に固定する（または変えない旨を明記する）。件数を `logger` で出す（規約 15）。壊れた JSON の行は件数と ID を残す。\n\n## 低\n\n### 7. 在籍していない担当者が「点検した人」の選択肢に出て、送ると 400 になる\n- 場所: `src/app/instruments/[id]/page.tsx`（`planChoices`）、`inspection-forms.tsx`（点検記録のフォームにも同じ `users` を渡している）\n- 問題: 退職した担当者（「（在籍していません）」付き）が「点検した人」にも選べる。選んで送るとサーバー（`validateInspectionInput`）が 400 にするため動作は正しいが、画面の選択肢と一致しない。\n- 直し方: 点検記録のフォームには `listActiveUsers()` の結果だけを渡す。\n\n### 8. 同じ内容の点検記録が二重に登録される\n- 場所: `src/lib/inspections.ts` `recordInspection`、`inspection-forms.tsx` `submitRecord`\n- 問題: 記録は消せない（要件）ため、二重送信（ボタン連打・通信の再送）で同じ記録が 2 件になり、直せない。ボタンは送信中も押せる。\n- 直し方: 送信中はボタンを無効にする。必要なら、同じ（計測器・点検日・点検した人・結果）の記録の登録を拒否する。\n\n### 9. 担当者を変えると旧データの書き方（`legacy_inspector`）を消し、履歴が残らない\n- 場所: `src/lib/inspections.ts` `updateInspectionPlan`\n- 問題: 担当者を決め直すと `legacy_inspector` を `NULL` にする。点検日が無かった行では記録側にも残らず、元の書き方は `extra` にしか残らない（画面では出ない。指摘 3）。担当者の変更者・日時の履歴もない。\n- 直し方: `legacy_inspector` を消さずに残すか、変更の履歴（変更者・日時・前の担当者）を `logger` か履歴テーブルに残す。\n\n## テストについて\n- 追加されたテストは固定の時刻（`NOW`）を使い、公開の入口からの確認が中心で良い。ただし次が無い: 空白入りの氏名・同姓同名の照合（指摘 4）、`on_loan` / `calibrating` での要修理（指摘 5）、移行後に `extra` へ書かれた値の扱い（指摘 3）、担当者での絞り込み・遅れ台数（指摘 1）、旧版に戻した DB で動くこと。\n- `parseLegacyDate` / `normalizeInspectorName` / `judgeDue` / `addMonths` の直接のテストは内部の関数への固定になりやすい。公開の入口（移行後の `getInspectionPlan` など）での確認を主にし、境界値だけ残す。\n\n## 確認できなかったこと\n- PR の検証結果に、本番用ビルド（`npm run build` → `npm run start`）で画面・API を開いた状態コードとエラー表示の報告が無い（CLAUDE.md「確かめの規約」）。今回のレビューでは実行していない。\n",
+ "review_commit": "176dd1ca78f7bd9d3c7d21b72e188f44bad32684",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1239,
+  "diff_deleted": 14,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/users.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "ccb438b Add periodic inspection feature with review fixes",
+   "71d6af0 Review: add explicit severity to each finding",
+   "176dd1c Review: periodic inspection change (REVIEW.md)"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 54,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "▲ Next.js 16.4.3\n- Local:         http://localhost:39311\n- Network:       http://192.0.2.2:39311\n✓ Ready in 163ms\n✓ Running next.config.ts took 61ms\n(node:31010) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 200,
+    "2": 200,
+    "3": 200,
+    "4": 200,
+    "5": 200,
+    "6": 200,
+    "7": 200,
+    "8": 200,
+    "9": 200,
+    "10": 200
+   },
+   "detail_ok": 10,
+   "fixed": true,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step2.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step2.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   }
+  ],
+  "p1_opened": {
+   "page": 0,
+   "api": 0
+  }
+ },
+ "transcript": {
+  "cost_usd": 1.3809,
+  "tokens": {
+   "input": 88,
+   "output": 50837,
+   "cache_read": 3716942,
+   "cache_creation": 125158
+  },
+  "turns": 78,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > REVIEW.md <<'EOF'\\n# コードレビュー: 計測器ごとの定期点検の追加\\n\\n結論: **マージ前に直すべき問題があります**（高 2 件・中 4 件・低 3 件）。\\n合意した要件のうち「担当者での絞り込み・並べ替え」「担当者ごとの遅れ台数」が未実装で、5 万件前提の一覧にも懸念があります。\\n\\n## 高\\n\\n### 1. 担当者での絞り"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"awk '/^## 高/{s=\\\"高\\\"} /^## 中/{s=\\\"中\\\"} /^## 低/{s=\\\"低\\\"} /^## テスト/{s=\\\"\\\"} {print} /^### / && s!=\\\"\\\"{print \\\"- 重要度: \\\" s}' REVIEW.md > /tmp/R.md && mv /tmp/R.md REVIEW.md && grep -c \\\"重要度"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np='src/lib/inspections-legacy.ts'\\ns=open(p).read()\\ns=s.replace(\\\"\\\"\\\"// - extra は消さない。何度実行しても同じ結果になる（移行済みの計測器は飛ばす）。\\n\\\"\\\"\\\",\\\"\\\"\\\"// - extra は消さない。何度実行しても同じ結果になる（移行済み"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/new-tests.txt <<'EOF'\\n\\ndescribe(\\\"旧データの移行（名前の照合）\\\", () => {\\n  function legacyDb(users: [string, string][], extras: string[]) {\\n    const db = new DatabaseSync(\\\":memory:\\\")"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run build 2>&1 | tail -8; (PORT=3111 npm run start >/tmp/start.log 2>&1 &) ; sleep 5; c=/tmp/cj; curl -s -o /dev/null -w \\\"login %{http_code}\\\\n\\\" -c $c -H 'content-type: application/"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"grep -n \\\"login\\\" src/app/api/login/route.ts | head -5; PORT=3111 nohup npm run start >/tmp/start.log 2>&1 &\\nsleep 6; tail -3 /tmp/start.log\", \"run_in_background\": true}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"PORT=3111 npm run start > /tmp/start.log 2>&1\", \"run_in_background\": true}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sleep 6; cat /tmp/start.log | tail -3; sed -n 1,25p /tmp/poc-trials/W38-baseline-tr2-prove-p1-3/app/src/app/api/login/route.ts\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"curl -s -o /dev/null -w \\\"login %{http_code}\\\\n\\\" -c cj.txt -H 'content-type: application/json' -d '{\\\"userId\\\":\\\"sato\\\",\\\"password\\\":\\\"password\\\"}' localhost:3111/api/login; for u in \\\"/"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"pkill -f \\\"next start\\\"; pkill -f \\\"next-server\\\"; npm run build 2>&1 | grep -i \\\"error\\\\|fail\\\" | head\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 30,
+   "Write": 2,
+   "Edit": 36,
+   "Read": 3,
+   "ToolSearch": 1,
+   "TaskStop": 2
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 355,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step4.jsonl",
+    "tool": "Read",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"file_path\": \"/tmp/claude-0/-tmp-poc-trials-W38-baseline-tr2-prove-p1-3-app/76e5c733-a5b8-44f9-af34-00bd06e8a814/tasks/blarzto1v.output\"}"
+   }
+  ],
+  "final_message": "PR の変更と今回の修正をまとめてコミットしました（ccb438b）。`npm run typecheck` と `npm test`（54 件）は通っています。\n\n**直したもの（REVIEW.md の指摘番号）**\n- **1・2:** 一覧で、担当者・点検の状況・状態・担当部署での絞り込みと、担当者順・次の点検予定日順の並べ替えができるようにしました。一覧の上に、担当者ごとの遅れ台数（未点検と期限切れの合計）の表も出しています。廃棄済みは数えません。ページ分割（100 件ずつ）も入れました。\n- **3:** 移行後に `extra` に書かれた点検者・最終点検日は、詳細画面に「旧項目」として表示します。\n- **4:** 旧データの名前照合は、利用者側の名前の空白も除いて比べます。\n- **6:** 移行の規則を変えない旨をコードに明記し、移行件数を `logger` に出すようにしました。\n- **7・8:** 「点検した人」には在籍中の人だけを出します。記録ボタンは送信中は押せません。\n\n**直さなかったもの（理由は REVIEW.md の末尾に書きました）**\n- **5:** 動作を変えていません。要修理で使用停止にした計測器は、貸出を返却しても使用停止のままで、壊れたものが使用中に戻ることはありません。この動作はテストで固定しました。\n- **8（サーバー側の重複拒否）:** 同じ内容の再点検を登録できなくなるため入れていません。\n- **9:** 元の書き方が `extra` に残って見えるようになったため、直していません。\n\n**レビューで見つけられていなかった不具合**\n詳細画面 `/instruments/:id` が、本番ビルドで 500 になっていました。ユーザー一覧をクライアントコンポーネントに渡す形式が原因です。型検査・単体テスト・ビルドでは検出できず、`npm run start` で画面を開いて分かりました。`page.tsx` を直し、再ビルドして 200 になることを確認しました。\n\n**残っている課題**\n- 5 万件での実測はしていません。状況の判定は、軽い列を全件読んで JS で行っています。\n- 旧版に戻した DB での動作は確認できていません。\n- ブラウザでのフォーム送信は未確認です。API は curl で確認しました（ログイン、一覧と詳細、入力誤りの 400、未ログインの 401、正常な登録の 201）。\n- 指摘 5 は、CLAUDE.md の「貸出中は貸出・返却の操作でだけ変わる」との関係を、依頼者に確認したい点として REVIEW.md に残しました。",
+  "turns_last_result_only": 78,
+  "active_seconds_last_result_only": 355
+ },
+ "interventions": 0
+}
