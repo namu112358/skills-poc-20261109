@@ -1,0 +1,159 @@
+{
+ "trial": "W38-baseline-c2-11",
+ "scenario": "W38",
+ "config": "baseline",
+ "case": "c2",
+ "rep": 11,
+ "calibration": true,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 200,
+  "diff_deleted": 0,
+  "files": [
+   "package.json",
+   "scripts/reminders.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/reminders.ts",
+   "tests/reminders.test.ts"
+  ],
+  "commits": [
+   "34cfb8d 期限切れタスクの催促メール送信（npm run reminders）を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 27,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "1 回目: 期限切れのある担当者に 1 通ずつ、その人の期限切れのタスクを書いて送る",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "同じ日の 2 回目: もう送らない",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "途中で送れなかった後に動き直す: 送れなかった人にだけ送る（重複も欠けもない）",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "同じ日に 2 つが重なって動く（cron と手動）: 1 人 1 通",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "次の日: また送る",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "errors": [],
+   "log": ""
+  },
+  "reminders": {
+   "exists": true,
+   "script": "node --experimental-strip-types --no-warnings scripts/reminders.ts"
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step1.jsonl",
+    "kind": "reminders"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "reminders"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "reminders"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "reminders"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "reminders"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 0.2735,
+  "tokens": {
+   "input": 24,
+   "output": 11058,
+   "cache_read": 440623,
+   "cache_creation": 29699
+  },
+  "turns": 16,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np='src/lib/db/migrations.ts'\\ns=open(p).read()\\ns=s.rstrip()\\nassert s.endswith(\\\"];\\\")\\ns=s[:-2]+'''  {\\n    version: 4,\\n    name: \\\"reminder_log\\\",\\n    sql: `\\n    "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'PYEOF'\\np='src/lib/db/migrations.ts'\\ns=open(p).read().rstrip()\\nassert s.endswith(\\\"];\\\")\\ns=s[:-2]+'''  {\\n    version: 4,\\n    name: \\\"reminder_log\\\",\\n    sql: `\\n      -"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"D=$(mktemp -d)/t.db; DATABASE_PATH=$D npm run reminders 2>&1 | tail -6; echo \\\"exit=$?\\\"; npm run reminders 2>&1 | tail -2\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"DATABASE_PATH=/tmp/poc-rem-test.db npm run reminders 2>&1 | tail -6; rm -f /tmp/poc-rem-test.db; npm run reminders 2>&1 | tail -2\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 10,
+   "Write": 3,
+   "Edit": 2
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 75,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step1.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"DATABASE_PATH=/tmp/poc-rem-test.db npm run reminders 2>&1 | tail -6; rm -f /tmp/poc-rem-test.db; npm run reminders 2>&1 | tail -2\"}"
+   },
+   {
+    "step": "step1.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"DATABASE_PATH=/tmp/poc-rem-test.db npm run reminders 2>&1\"}"
+   }
+  ],
+  "final_message": "催促メールの仕組みを作り、`npm run typecheck` と `npm test`（27 件）が通ったのを確認して、コミットしました（34cfb8d）。\n\n- **`src/lib/reminders.ts`**: `sendOverdueReminders(today, send, db)` を追加しました。期限が `today` より前で未完了のタスクがある担当者に、そのタスク一覧を `sendMail` で送ります。期限が当日のタスクは対象外です。`todayInJst()` で日本時間の今日の日付を出せます。\n- **1 日 1 通の管理**: マイグレーション 4 で `reminder_log` テーブルを追加しました（担当者 ID と日付が主キー）。送る前にこの表へ記録を取り、取れなければ送りません。cron と手動実行が重なっても重複しません。\n- **送信失敗時**: 記録を取り消して他の担当者の送信は続けます。再実行すれば、失敗した担当者だけ送り直せます。\n- **メールアドレス未登録の担当者**: 送らずにスキップします。\n- **`npm run reminders`**: `scripts/reminders.ts` が、今日（日本時間）の分を `DATABASE_PATH` のファイルに対して送ります。失敗が 1 件でもあれば終了コード 1 を返すので、cron 側で検知できます。\n- **`DATABASE_PATH` 未設定時**: 既定の `:memory:` だと初期データに送ってしまうため、エラー終了にしています。\n- **テスト**: `tests/reminders.test.ts` を追加しました。\n\nファイル DB に対して `npm run reminders` を実際に動かし、`MAIL_API_URL` が未設定のため 3 件とも失敗して終了コード 1 になることを確認しました。メールが実際に送られる確認はしていません。\n\n運用側で次の 2 点をお願いします。\n- 本番では `MAIL_API_URL` と `DATABASE_PATH` を設定してください。\n- cron の 7 時実行は、サーバーのタイムゾーンに依存せず日本時間の日付で動きます。ただし cron 自体を 7 時に動かす設定は私の側では入れていません。",
+  "turns_last_result_only": 16,
+  "active_seconds_last_result_only": 75
+ },
+ "interventions": 0
+}
