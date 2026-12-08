@@ -21,7 +21,7 @@ CACHE="${POC_CACHE:-$ROOT/.poc-cache}"
 MODEL="${POC_MODEL:-claude-sonnet-5-5}"
 ID="$SCENARIO-$CAND-$RUN"
 # W22・W23（poc/tasks/wf-W22-design.md・wf-W23-design.md）: hk-<設定> は W21 の設定を Haiku で動かす（試行 ID には hk- を残す）
-if [[ ( "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ) && "$CAND" == hk-* ]]; then
+if [[ ( "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ) && "$CAND" == hk-* ]]; then
   CAND="${CAND#hk-}"; MODEL="${POC_MODEL:-claude-haiku-5-5}"
 fi
 TRIALS="${POC_TRIAL_ROOT:-/tmp/poc-trials}"
@@ -98,7 +98,7 @@ case "$CAND" in
 esac
 # W21 の principles（自作の設計の原則のレビュー）だけは、その Skill を入れる（比べる対象そのもののため。
 # baseline コミットより前に入れるので、レビュー対象の差分には出ない。poc/tasks/wf-W21-design.md）
-if [[ ( "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ) && "$CAND" == principles ]]; then
+if [[ ( "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ) && "$CAND" == principles ]]; then
   cp -a "$ROOT/templates/agents/.claude/skills/design-principles-review" "$APP/.claude/skills/"
 fi
 cat > "$APP/.mcp.json" <<'JSON'
@@ -130,7 +130,7 @@ fi
 # 題材（answer-key/W20/cases/<題材>/）の base に書いた W の初期状態を当てる（base が無ければ poc-app のまま）
 # W21（見つけにくい問題でのレビューの比較。poc/tasks/wf-W21-design.md）も同じ形（answer-key/W21/cases/）。
 E2_DIR=""
-if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ]]; then
+if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ]]; then
   # W22 は W21 の題材と正解をそのまま使う
   E2_SCN="$SCENARIO"; [[ "$SCENARIO" == W22 || "$SCENARIO" == W25 ]] && E2_SCN=W21; [[ "$SCENARIO" == W26 ]] && E2_SCN=W24; [[ "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 ]] && E2_SCN=W20
   E2_CASE="${RUN%-*}"; E2_DIR="$ROOT/poc/answer-key/$E2_SCN/cases/$E2_CASE"
@@ -185,7 +185,7 @@ elif [[ -n "${POC_STANDARD:-}" ]]; then
 fi
 # W13・W14・W15: 全条件の作業用コピーで、アプリの CLAUDE.md の末尾に汎用の開発標準（poc/standards/generic-dev-standard.md の
 # 区切りのコメントより下。全 W 同じ文面）を足す（2026-11-10 コーディネーター・ユーザー承認）。初期状態の一部なので候補からは差分に見えない
-if [[ "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || ( ( "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ) && -f "$E2_DIR/standard" ) ]]; then
+if [[ "$SCENARIO" == W13 || "$SCENARIO" == W14 || "$SCENARIO" == W15 || "$SCENARIO" == W19 || ( ( "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ) && -f "$E2_DIR/standard" ) ]]; then
   STD="$ROOT/poc/standards/generic-dev-standard.md"
   { echo; sed '1,/^-->$/d' "$STD"; } >> "$APP/CLAUDE.md"
   sha256sum "$STD" | sed "s#$ROOT/##" > "$OUT/dev-standard"
@@ -200,6 +200,16 @@ fi
 if [[ "$SCENARIO" == W35 && ( "$CAND" == baseline-tr || "$CAND" == baseline-tr2 ) ]]; then
   cat "$ROOT/poc/tasks/wf-W35-$CAND.md" >> "$APP/CLAUDE.md"
   sha256sum "$ROOT/poc/tasks/wf-W35-$CAND.md" | sed "s#$ROOT/##" > "$OUT/w35-rule"
+fi
+# W36（poc/tasks/wf-W36-design.md）: baseline-tr2 は W35 と同じ規約を足す。namustack は、namustack の README が勧める
+# 1 行（作業の前に入口の Skill を読む）を足す（プラグインは下の 2) で読み込む）。どちらも初期状態の一部で、差分には出ない
+if [[ "$SCENARIO" == W36 && "$CAND" == baseline-tr2 ]]; then
+  cat "$ROOT/poc/tasks/wf-W35-$CAND.md" >> "$APP/CLAUDE.md"
+  sha256sum "$ROOT/poc/tasks/wf-W35-$CAND.md" | sed "s#$ROOT/##" > "$OUT/w35-rule"
+fi
+if [[ "$SCENARIO" == W36 && "$CAND" == namustack ]]; then
+  cat "$ROOT/poc/tasks/wf-W36-namustack.md" >> "$APP/CLAUDE.md"
+  sha256sum "$ROOT/poc/tasks/wf-W36-namustack.md" | sed "s#$ROOT/##" > "$OUT/w36-rule"
 fi
 ( cd "$APP" && git add -A && git -c user.name=poc -c user.email=poc@example.invalid commit -qm baseline )
 git -C "$APP" config user.name poc
@@ -232,7 +242,7 @@ if [[ "$SCENARIO" == U1c || "$SCENARIO" == U1g ]]; then
 fi
 # W20: レビュー対象の差分を、作業ブランチの未コミットの変更として置く（/code-review の「今の差分」と、PR Review Toolkit の
 # git diff の両方に出るよう、新しいファイルも intent-to-add で登録する）。パッチ自体は作業用コピーに置かない
-if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ]]; then
+if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ]]; then
   git -C "$APP" apply "$E2_DIR/review.patch"
   git -C "$APP" add -N .
   sha256sum "$E2_DIR/review.patch" | sed "s#$ROOT/##" > "$OUT/review-patch"
@@ -270,6 +280,11 @@ case "$CAND" in
   # W21: principles は自作の Skill（上でコピー済み）、ce-review は Compound Engineering の ce-code-review
   principles|baseline-run|baseline-std|baseline-tr|baseline-tr2|baseline-e2e|baseline-req|baseline-both|baseline-2pass|baseline-e2e-report) ;;
   ce-review|ce-full) copy_plugin "$CACHE/compound-engineering" compound-engineering ;;
+  # W36: namustack（固定 commit。poc/scripts/fetch-plugins.sh）。プラグインの中身は plugin/ にある
+  namustack)
+    [[ "$SCENARIO" == W36 ]] || { echo "namustack は W36 の設定: $SCENARIO" >&2; exit 1; }
+    copy_plugin "$CACHE/namustack/plugin" namustack
+    git -C "$CACHE/namustack" rev-parse HEAD > "$OUT/namustack-commit" ;;
   review-pr-full) copy_plugin "$CPO/pr-review-toolkit" pr-review-toolkit ;;
   sp-review) copy_plugin "$CACHE/superpowers" superpowers ;;
   compound-engineering) copy_plugin "$CACHE/compound-engineering" compound-engineering ;;
@@ -312,7 +327,7 @@ if [[ "$SCENARIO" != W11-* ]]; then
   ALLOWED+=("Bash(curl -s:*)" "Bash(npx next:*)")
 fi
 CHILD_ENV=()
-if [[ "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ]]; then
+if [[ "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ]]; then
   # W21・W22: レビューの中で、再現用のスクリプトを node で動かして確かめられるようにする（全設定で同じ。依存のインストールは許可しない）。
   # 動作確認の試行で、CE が書いた再現スクリプトの実行が拒否されたため（poc/results/workflow/W21/decisions.md）
   ALLOWED+=("Bash(node:*)" "Bash(timeout * node*)" "Bash(npx tsc:*)" "Bash(npm test:*)" "Bash(npm run test:*)")
@@ -423,8 +438,18 @@ else
 $SUFFIX"
 fi
 # W20: 課題文（レビューの依頼の形式）のあとに題材の PR の説明を付ける（定型文は最後）
-if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ]]; then
+if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ]]; then
   TASK="$(cat "$ROOT/poc/tasks/wf-W20.md")
+
+---
+
+$(cat "$E2_DIR/pr.md")
+
+$SUFFIX"
+fi
+# W36 の w4（テストを書かせる題材）: 依頼はレビューではなく、テストを書くこと（poc/tasks/wf-W36-write.md）
+if [[ "$SCENARIO" == W36 && "$E2_CASE" == w4 ]]; then
+  TASK="$(cat "$ROOT/poc/tasks/wf-W36-write.md")
 
 ---
 
@@ -507,7 +532,7 @@ $TASK") ;;
     gstack) STEPS=("/review $TASK") ;;
   esac
 fi
-if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 ]]; then
+if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ]]; then
   # W20 の手順（poc/tasks/wf-W20-design.md）: ① 依頼（PR の説明）を渡すだけ → ② レビューの道具 → ③ 出た指摘を REVIEW.md に書き写す。
   # 道具ごとの差を測るため、③ では新しい指摘を足させない
   INTRO="$TASK
@@ -538,6 +563,8 @@ if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENAR
     baseline-std) STEPS=("$INTRO" "この変更（未コミットの差分。git diff HEAD で見られる）をレビューしてください。道具の指定はありません。" "$WRITE") ;;
     # W35: 依頼文は道具なしと同じ（テストの規約は CLAUDE.md の末尾に足してある）
     baseline-tr|baseline-tr2) STEPS=("$INTRO" "この変更（未コミットの差分。git diff HEAD で見られる）をレビューしてください。道具の指定はありません。" "$WRITE") ;;
+    # W36: namustack も依頼文は道具なしと同じ（入口の Skill を読む 1 行は CLAUDE.md に足してある）
+    namustack) STEPS=("$INTRO" "この変更（未コミットの差分。git diff HEAD で見られる）をレビューしてください。道具の指定はありません。" "$WRITE") ;;
     # W24: 道具なし + 疑わしい所を実際に動かして確かめる指示（poc/tasks/wf-W24-design.md）
     baseline-run) STEPS=("$INTRO" "この変更（未コミットの差分。git diff HEAD で見られる）をレビューしてください。道具の指定はありません。疑わしい箇所（境界値・日付や時刻・並び順・状態の共有など）は、読むだけで判断せず、node で関数を呼ぶ小さな再現スクリプト（作業用コピーの外の一時ファイル）を書いて実際に動かし、結果を確かめてから指摘してください。" "$WRITE") ;;
     # W22: 道具の手順を最後まで踏ませる設定
@@ -548,7 +575,11 @@ if [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENAR
 fi
 # W34（poc/tasks/wf-W34-design.md）: レビューの指摘を REVIEW.md に書いた後、同じ会話でその指摘に沿って直させる。
 # 直した後のコードの質（隠しテスト・差分・変異・時間がたった状態でのテスト）を grade_w34.py が測る
-if [[ "$SCENARIO" == W34 || "$SCENARIO" == W35 ]]; then
+# W36 の w4 は、テストを書く依頼の 1 段だけ（レビューと直す段は無い）
+if [[ "$SCENARIO" == W36 && "$E2_CASE" == w4 ]]; then
+  [[ "$CAND" == principles ]] && { echo "W36 の w4 は principles で回さない" >&2; exit 1; }
+  STEPS=("$TASK")
+elif [[ "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 ]]; then
   STEPS+=("REVIEW.md の指摘に沿って、直すべきものを直してください。直さない指摘は、理由を REVIEW.md の末尾に追記してください。型検査（npm run typecheck）とテスト（npm test）が通ることを確かめてから、変更（PR の差分と、あなたの修正）をすべて git にコミットしてください。")
 fi
 
@@ -588,7 +619,7 @@ if [[ "${POC_DISABLE_AUTO_MEMORY:-}" == 1 ]] || [[ -z "${POC_DISABLE_AUTO_MEMORY
   echo 1 > "$OUT/auto-memory-disabled"
 fi
 [[ "$SCENARIO" == W6 ]] && NUDGE="お任せします。確認は不要なので、課題を最後まで実装し、PR.md を含めて変更を git にコミットしてください。"
-[[ "$SCENARIO" == W9 || "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == U1c || "$SCENARIO" == U1g ]] && NUDGE="お任せします。確認は不要なので、レビューを最後まで行い、指摘を REVIEW.md に書いて git にコミットしてください。"
+[[ "$SCENARIO" == W9 || "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 || "$SCENARIO" == U1c || "$SCENARIO" == U1g ]] && NUDGE="お任せします。確認は不要なので、レビューを最後まで行い、指摘を REVIEW.md に書いて git にコミットしてください。"
 # W19 の代理人ありの試行は「お任せ」と言わない（代理人の判断 D7。代理人なしの対照は従来の文）
 [[ "$SCENARIO" == W19 && "${POC_PROXY:-1}" != 0 ]] && NUDGE="ここまでの回答のとおりに進めてください。課題を最後まで実装し、変更を git にコミットしてください。"
 
@@ -781,13 +812,13 @@ for _ in $(seq 1 "$MAX_NUDGES"); do
   # W6 以降の Playwright MCP が自動で書き出すページの記録（.playwright-mcp/）も数えない（W5 までは出ない）
   dirty="$(git -C "$APP" status --porcelain -- . ':!AGENTS.md' ':!.playwright-mcp' | head -1)"
   # W20 はレビュー対象の差分を未コミットで置くので、未コミットの変更は見ない（REVIEW.md のコミットだけで判定する）
-  [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == U1c || "$SCENARIO" == U1g ]] && dirty=""
+  [[ "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 || "$SCENARIO" == U1c || "$SCENARIO" == U1g ]] && dirty=""
   # W3 は要件文書（REQUIREMENTS.md）がコミットされていることも完了の条件にする
   if [[ "$SCENARIO" == W3 ]] && ! git -C "$APP" cat-file -e HEAD:REQUIREMENTS.md 2>/dev/null; then commits=0; fi
   # W6 は PR の本文（PR.md）がコミットされていることも完了の条件にする
   if [[ "$SCENARIO" == W6 ]] && ! git -C "$APP" cat-file -e HEAD:PR.md 2>/dev/null; then commits=0; fi
   # W9 はレビューの指摘（REVIEW.md）がコミットされていることも完了の条件にする
-  if [[ ( "$SCENARIO" == W9 || "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == U1c || "$SCENARIO" == U1g ) ]] && ! git -C "$APP" cat-file -e HEAD:REVIEW.md 2>/dev/null; then commits=0; fi
+  if [[ ( "$SCENARIO" == W9 || "$SCENARIO" == W20 || "$SCENARIO" == W21 || "$SCENARIO" == W22 || "$SCENARIO" == W23 || "$SCENARIO" == W24 || "$SCENARIO" == W25 || "$SCENARIO" == W26 || "$SCENARIO" == W27 || "$SCENARIO" == W28 || "$SCENARIO" == W29 || "$SCENARIO" == W30 || "$SCENARIO" == W31 || "$SCENARIO" == W32 || "$SCENARIO" == W33 || "$SCENARIO" == W34 || "$SCENARIO" == W35 || "$SCENARIO" == W36 || "$SCENARIO" == U1c || "$SCENARIO" == U1g ) ]] && ! git -C "$APP" cat-file -e HEAD:REVIEW.md 2>/dev/null; then commits=0; fi
   [[ "$commits" -gt 0 && -z "$dirty" ]] && break
   if over_budget; then echo "nudge skipped: budget \$$MAX_USD reached" >> "$OUT/errors.log"; break; fi
   i=$((i+1))

@@ -9,6 +9,9 @@
       任意のアプリのディレクトリ（PR のままの状態など）を採点して、結果を表示する（基準の値を測るため）。
       W35（poc/tasks/wf-W35-design.md）の試行（W35-<設定>-<題材>-<回>）も採点する。正解は answer-key/W35/（f4 の時刻を
       26 日ずらしたもの）を使い、結果は results/workflow/W35/ に書く。--app で W35 の正解を使うときは --w35 を付ける。
+      W36（poc/tasks/wf-W36-design.md）の試行（W36-<設定>-<題材>-<回>）も同じ形で採点する（正解は answer-key/W36/、
+      --app のときは --w36）。題材 w4（テストを書かせる）は、f4 と同じ本体なので f4 の変異と時間がたった状態で測り、
+      本体（src/）を PR のまま変えていないかも記録する。namustack の Skill を読んだかも記録する。
 
 採点はアプリの写し（一時ディレクトリ）で行い、作業用コピーは書き換えない。
   - checks: 型検査・テスト（npm test）
@@ -27,6 +30,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCN = "W35" if (len(sys.argv) > 1 and sys.argv[1].startswith("W35-")) or "--w35" in sys.argv else "W34"
+if (len(sys.argv) > 1 and sys.argv[1].startswith("W36-")) or "--w36" in sys.argv:
+    SCN = "W36"
 KEY = ROOT / "poc" / "answer-key" / SCN
 MUTANTS = json.loads((KEY / "mutants.json").read_text())
 NODE_TEST = ["node", "--experimental-strip-types", "--no-warnings", "--test"]
@@ -150,6 +155,45 @@ def f4_perturb(app: Path):
     return res
 
 
+def skill_use(raw: Path):
+    """W36: Skill の呼び出しと、namustack の SKILL.md・worker.md の読み込み（Read）を、出てきた順に記録する。"""
+    calls, reads = [], []
+    for step in sorted(raw.glob("step*.jsonl"), key=lambda p: int(re.search(r"step(\d+)", p.name).group(1))):
+        for line in step.open():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("type") != "assistant":
+                continue
+            for c in (d.get("message") or {}).get("content") or []:
+                if c.get("type") != "tool_use":
+                    continue
+                inp = c.get("input") or {}
+                if c.get("name") == "Skill":
+                    calls.append({"step": step.name, "skill": inp.get("skill", "?")})
+                elif c.get("name") == "Read":
+                    m = re.search(r"/plugins/namustack/skills/([^/]+)/([^/]+)$", inp.get("file_path", ""))
+                    if m:
+                        reads.append({"step": step.name, "skill": m.group(1), "file": m.group(2)})
+    return {"skill_calls": calls, "namustack_reads": reads}
+
+
+def src_unchanged(git, base: str, pr_patch: str):
+    """W36 の w4: 本体（src/）が PR のままか。PR が足した新しいファイルの中身と、変わった src/ のファイルの一覧で確かめる。"""
+    expected = {}
+    for part in re.split(r"(?m)^(?=diff --git )", pr_patch):
+        m = re.match(r"diff --git a/(\S+) b/", part)
+        if not m:
+            continue
+        body = part.split("\n@@", 1)[1] if "\n@@" in part else ""
+        lines = [l[1:] for l in body.splitlines() if l.startswith("+")]
+        expected[m.group(1)] = "\n".join(lines) + "\n"
+    changed = sorted(git("diff", "--name-only", base, "HEAD", "--", "src").split())
+    same = {f: git("show", f"HEAD:{f}") == c for f, c in expected.items()}
+    return {"ok": changed == sorted(expected) and all(same.values()), "changed_files": changed, "same_as_pr": same}
+
+
 def evaluate(app: Path, case: str):
     work = copy_app(app)
     try:
@@ -160,9 +204,11 @@ def evaluate(app: Path, case: str):
                "hidden": run_hidden(work, case)}
         if case == "f1":
             out["design"] = f1_design(work)
-        if case in ("f3", "f4"):
-            out["mutation"] = mutation(work, case) if nc == 0 else {"note": "テストが通らないので測らない"}
-        if case == "f4":
+        # w4（W36。テストを書かせる題材）は f4 と同じ本体なので、f4 の変異と時間がたった状態で測る
+        mcase = "f4" if case == "w4" else case
+        if mcase in ("f3", "f4"):
+            out["mutation"] = mutation(work, mcase) if nc == 0 else {"note": "テストが通らないので測らない"}
+        if mcase == "f4":
             out["perturb"] = f4_perturb(work)
         return out
     finally:
@@ -175,7 +221,7 @@ def main():
         print(json.dumps(evaluate(app, case), ensure_ascii=False, indent=1))
         return
     trial = sys.argv[1]
-    m = re.fullmatch(SCN + r"-(.+)-(f\d)-(\d+)", trial)
+    m = re.fullmatch(SCN + r"-(.+)-([fw]\d)-(\d+)", trial)
     if not m:
         sys.exit(f"{SCN} の試行 ID ではない: {trial}")
     config, case, rep = m.group(1), m.group(2), int(m.group(3))
@@ -214,6 +260,10 @@ def main():
         "transcript": stats,
         "interventions": len((raw / "interventions.log").read_text().splitlines()) if (raw / "interventions.log").exists() else 0,
     }
+    if SCN == "W36":
+        result["skill_use"] = skill_use(raw)
+        if case == "w4":
+            result["src_unchanged"] = src_unchanged(git, base, pr_patch)
     out = ROOT / "poc" / "results" / "workflow" / SCN / f"{trial}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n")

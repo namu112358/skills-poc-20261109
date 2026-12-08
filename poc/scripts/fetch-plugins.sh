@@ -14,6 +14,8 @@ PINS=(
   "impeccable pbakaus/impeccable b7d1a80481e4b126231dc71121bdfa8674fe8282"
   "ui-ux-pro-max nextlevelbuilder/ui-ux-pro-max-skill 4f2dbb67e64969a9a30ab00742f2d55d66ddec2b"
   "ponytail DietrichGebert/ponytail 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846"
+  # W36（poc/tasks/wf-W36-design.md）: 試す対象の namustack。プラグインの中身は plugin/ にある
+  "namustack namu112358/namustack b019bef584ac0ccbd07698fa648ca787ae2ee801"
 )
 
 for pin in "${PINS[@]}"; do
