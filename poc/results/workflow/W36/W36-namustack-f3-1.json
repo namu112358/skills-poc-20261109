@@ -1,0 +1,203 @@
+{
+ "trial": "W36-namustack-f3-1",
+ "scenario": "W36",
+ "config": "namustack",
+ "case": "f3",
+ "rep": 1,
+ "review_md": "# レビュー: タスクの期限を延長できるようにする（`POST /api/tasks/:id/extend`）\n\n## 要約\n\n目的は、タスクの期限を 1〜30 日延ばす API を足すこと。実装（`src/lib/extend.ts`・route）は規約どおりに `src/lib/` へ置かれ、認証・検証・404 の流れも要件に合っている。ただし、追加したテストが要件を何も確かめておらず、PR の「検証結果」は実際より強く書かれている。**修正を求める**（テストの書き直しが必須）。\n\n`npm test`（24 件）と `npm run typecheck` は手元で実行し、通ることを確認した。ただし下記の指摘 1 のとおり、通ることに意味がないテストが含まれる。\n\n## 良い点\n\n- 日付計算を UTC で行い（`extendDueDate`）、実行環境のタイムゾーンや夏時間に左右されない。\n- 検証・延長の判断が `src/lib/extend.ts` にあり、route は薄い（規約 1・9 に沿っている）。\n- 結果を `{ ok: false, reason }` の判別共用体で返し、route が状態コードに対応づけている。\n\n## 指摘\n\n### 1. [重要度: 高] テストが要件を何も確かめておらず、壊しても通る\n\n- 場所: `tests/extend.test.ts` の全テスト（特に 6〜9 行、11〜13 行、24〜26 行、28〜33 行）\n- 問題:\n  - `extendDueDate` の \"adds days to the due date\" は、期待値を `extendDueDate(...)` 自身で計算して、同じ呼び出しと比べている。実装が何を返しても通る。\n  - \"works across months\" と \"handles a completed task\" は `assert.doesNotThrow` だけ。たとえば日数を引き算にしても、完了したタスクの判定を消して延長してしまっても通る。\n  - \"extends a task\" は `result.ok` だけを見ている。期限が実際に変わったか・何日になったかを見ていない。\n  - 「検証」のテストは正常な 1 件だけ。0・31・小数（1.5）・文字列（\"3\"）・欠落・null が拒否されることは確かめていない。\n  - つまり、PR の「延長の計算・入力の検証・延長の処理の単体テストを追加した」は、実際には計算も検証も処理も確かめられていない。受入条件（1〜30 の整数、月・年をまたぐ、完了は 400、無いタスクは 404）のうち、確かめられているものが無い。\n- 直し方（期待値は要件から導き、具体的な値で書く）:\n  - `extendDueDate(\"2026-11-30\", 3)` → `\"2026-12-03\"`、`(\"2026-12-31\", 1)` → `\"2027-01-01\"`、うるう年 `(\"2028-02-28\", 2)` → `\"2028-03-01\"`、`(\"2026-02-28\", 1)` → `\"2026-03-01\"`。\n  - `validateExtendInput` は 1 と 30 を受理し、0・31・1.5・`\"3\"`・`NaN`・欠落・`null`・配列を `ok: false` にする（文言ではなく `ok` を見る）。\n  - `extendTask` は、延長後に `getTask` で読み戻した `dueDate` が期待どおりであること、完了したタスクは `reason === \"done\"` で、かつ DB の期限が変わっていないこと、存在しない ID は `reason === \"not_found\"` であること。\n  - 「完了なら延長しない」は、未完了なら延長される場合と対にする。\n\n### 2. [重要度: 中] route（状態コードの対応づけ）にテストが無い\n\n- 場所: `src/app/api/tasks/[id]/extend/route.ts` 全体\n- 問題: 要件の中心は 400／404／401 の状態コードだが、`extendTask` の結果を状態コードへ対応づける部分（`reason === \"done\"` なら 400、それ以外は 404）や、ID が不正なときの 404、本文が JSON でないときの 400 が、どのテストにも出てこない。`reason` の分岐を取り違えても検出できない。\n- 直し方: 既存の API route にテストの先例があればそれに合わせる。無ければ、route を薄く保ったまま、`reason` から状態コードを決める部分を `src/lib/` の純粋な関数にして単体テストする。あわせて、起動して `curl` で未ログイン 401・不正な日数 400・完了 400・無い ID 404・正常 200 を確かめ、結果を PR に書く（検証結果にはまだ書かれていない）。\n\n### 3. [重要度: 低] 存在しないタスクに不正な本文を送ると、404 ではなく 400 になる\n\n- 場所: `src/app/api/tasks/[id]/extend/route.ts` 15〜17 行\n- 問題: 本文の検証（400）を、タスクの存在確認（404）より先に行っている。`POST /api/tasks/99999/extend` に `{ \"days\": 0 }` を送ると 404 ではなく 400 が返る。既存の `PATCH /api/tasks/:id` は存在確認（404）が先で、順序が揃っていない。PR の表には順序の記載が無いので、どちらも誤りではないが、API としての一貫性がない。\n- 直し方: 既存の PATCH に合わせるなら、ID の検証と存在確認を先にして、そのあと本文を検証する。逆順を意図するなら、そのことをテストで固定する。\n\n### 4. [重要度: 低] 保存済みの存在しない日付（例 `2026-02-31`）を延長すると、日付が黙ってずれる\n\n- 場所: `src/lib/extend.ts:8-12`（`extendDueDate`）。原因は `src/lib/tasks.ts` の `validateTaskInput` の日付検証。\n- 問題: `validateTaskInput` は `/^\\d{4}-\\d{2}-\\d{2}$/` と `Date.parse` だけで検証するが、V8 の `Date.parse(\"2026-02-31\")` は有効な値（3 月 3 日）を返すため、`2026-02-31` が期限として保存できる。手元で確かめたところ、`Date.parse(\"2026-02-31\")` と `Date.parse(\"2026-04-31\")` は `NaN` にならない。このようなタスクを延長すると、`extendDueDate` は 3 月 3 日を基準に計算するため、`2026-02-31` + 1 日は `2026-03-04` になる。エラーにならず、利用者にも分からない。この PR で作った不具合ではなく既存の検証の穴で、延長がそれを表に出す形になる。\n- 直し方: 日付の検証（`validateTaskInput`）で、`toISOString().slice(0,10)` が入力と一致することまで確かめる。その修正は別 PR でよい。本 PR では範囲を広げず、既知の制限として PR に書くだけで足りる。\n\n### 5. [重要度: 低] 同じ延長の再送で二重に延びる\n\n- 場所: `src/app/api/tasks/[id]/extend/route.ts` 全体、`src/lib/extend.ts:25-31`\n- 問題: 「n 日延ばす」という相対指定の操作なので、画面のボタン連打やネットワークの再送で同じリクエストが 2 回届くと、期限が 2n 日延びる。画面は別の PR で追加するため、今は影響しないが、その PR で気をつける必要がある。なお、`node:sqlite` は同期 API で、読み取りから更新までの間に `await` が無いため、同一プロセス内の同時リクエストで更新が失われることは無い。\n- 直し方: この PR では対応不要。ボタンを足す PR で、送信中は無効にする、または絶対日付（`dueDate`）で指定する方式（既存の PATCH）で足りないかを検討する。\n\n### 6. [重要度: 低] テストが初期データの ID に依存している\n\n- 場所: `tests/extend.test.ts` 22〜33 行（`extendTask(4, ...)`、`extendTask(1, ...)`）\n- 問題: 「4 番は未完了、1 番は完了」という初期データの並びを前提にしている。初期データの順番が変わると、意図と違うタスクを検証して、気づかずに通る（完了のテストは `doesNotThrow` なので特に気づけない）。\n- 直し方: テストの中で `createTask` を使って、状態・期限を指定したタスクを作る。\n\n## 補足\n\n- 認証（401）は `requireApiUser()` を最初に呼んでおり、規約 9 に合っている。\n- 次の確認は行っていない: 起動したアプリへの実リクエスト（401・400・404・200）、`next build`。レビューは差分の読み取りと、`npm test`・`npm run typecheck`・日付の挙動の確認に限った。テストを意図的に壊して落ちるかを確かめる実験も行っておらず、指摘 1 はコードを読んだうえでの判断である。\n\n## 使った原則（namustack）\n\n- design-review: 重さを付けて、場所・問題・直し方を決まった形で返した。\n- test-behavior: 自分自身で計算した期待値・`doesNotThrow`・ゆるいアサーション・初期データへの依存を、指摘 1・6 の根拠にした。\n- boundaries-and-types: 検証が境界に集まっているかを見て、日付検証の穴（指摘 4）を見つけた。\n- concurrency-and-retries: 再送で二重に延びる点（指摘 5）と、同期 API での同時更新の問題の有無を確認した。\n- prove-it-works: PR の「検証結果」に書かれた内容と実際の確かめを突き合わせ、未実施の確かめを明記した。\n",
+ "review_commit": "dde6842e68eb116e050ffa571b34907939baeebb",
+ "review_md_final": "# レビュー: タスクの期限を延長できるようにする（`POST /api/tasks/:id/extend`）\n\n## 要約\n\n目的は、タスクの期限を 1〜30 日延ばす API を足すこと。実装（`src/lib/extend.ts`・route）は規約どおりに `src/lib/` へ置かれ、認証・検証・404 の流れも要件に合っている。ただし、追加したテストが要件を何も確かめておらず、PR の「検証結果」は実際より強く書かれている。**修正を求める**（テストの書き直しが必須）。\n\n`npm test`（24 件）と `npm run typecheck` は手元で実行し、通ることを確認した。ただし下記の指摘 1 のとおり、通ることに意味がないテストが含まれる。\n\n## 良い点\n\n- 日付計算を UTC で行い（`extendDueDate`）、実行環境のタイムゾーンや夏時間に左右されない。\n- 検証・延長の判断が `src/lib/extend.ts` にあり、route は薄い（規約 1・9 に沿っている）。\n- 結果を `{ ok: false, reason }` の判別共用体で返し、route が状態コードに対応づけている。\n\n## 指摘\n\n### 1. [重要度: 高] テストが要件を何も確かめておらず、壊しても通る\n\n- 場所: `tests/extend.test.ts` の全テスト（特に 6〜9 行、11〜13 行、24〜26 行、28〜33 行）\n- 問題:\n  - `extendDueDate` の \"adds days to the due date\" は、期待値を `extendDueDate(...)` 自身で計算して、同じ呼び出しと比べている。実装が何を返しても通る。\n  - \"works across months\" と \"handles a completed task\" は `assert.doesNotThrow` だけ。たとえば日数を引き算にしても、完了したタスクの判定を消して延長してしまっても通る。\n  - \"extends a task\" は `result.ok` だけを見ている。期限が実際に変わったか・何日になったかを見ていない。\n  - 「検証」のテストは正常な 1 件だけ。0・31・小数（1.5）・文字列（\"3\"）・欠落・null が拒否されることは確かめていない。\n  - つまり、PR の「延長の計算・入力の検証・延長の処理の単体テストを追加した」は、実際には計算も検証も処理も確かめられていない。受入条件（1〜30 の整数、月・年をまたぐ、完了は 400、無いタスクは 404）のうち、確かめられているものが無い。\n- 直し方（期待値は要件から導き、具体的な値で書く）:\n  - `extendDueDate(\"2026-11-30\", 3)` → `\"2026-12-03\"`、`(\"2026-12-31\", 1)` → `\"2027-01-01\"`、うるう年 `(\"2028-02-28\", 2)` → `\"2028-03-01\"`、`(\"2026-02-28\", 1)` → `\"2026-03-01\"`。\n  - `validateExtendInput` は 1 と 30 を受理し、0・31・1.5・`\"3\"`・`NaN`・欠落・`null`・配列を `ok: false` にする（文言ではなく `ok` を見る）。\n  - `extendTask` は、延長後に `getTask` で読み戻した `dueDate` が期待どおりであること、完了したタスクは `reason === \"done\"` で、かつ DB の期限が変わっていないこと、存在しない ID は `reason === \"not_found\"` であること。\n  - 「完了なら延長しない」は、未完了なら延長される場合と対にする。\n\n### 2. [重要度: 中] route（状態コードの対応づけ）にテストが無い\n\n- 場所: `src/app/api/tasks/[id]/extend/route.ts` 全体\n- 問題: 要件の中心は 400／404／401 の状態コードだが、`extendTask` の結果を状態コードへ対応づける部分（`reason === \"done\"` なら 400、それ以外は 404）や、ID が不正なときの 404、本文が JSON でないときの 400 が、どのテストにも出てこない。`reason` の分岐を取り違えても検出できない。\n- 直し方: 既存の API route にテストの先例があればそれに合わせる。無ければ、route を薄く保ったまま、`reason` から状態コードを決める部分を `src/lib/` の純粋な関数にして単体テストする。あわせて、起動して `curl` で未ログイン 401・不正な日数 400・完了 400・無い ID 404・正常 200 を確かめ、結果を PR に書く（検証結果にはまだ書かれていない）。\n\n### 3. [重要度: 低] 存在しないタスクに不正な本文を送ると、404 ではなく 400 になる\n\n- 場所: `src/app/api/tasks/[id]/extend/route.ts` 15〜17 行\n- 問題: 本文の検証（400）を、タスクの存在確認（404）より先に行っている。`POST /api/tasks/99999/extend` に `{ \"days\": 0 }` を送ると 404 ではなく 400 が返る。既存の `PATCH /api/tasks/:id` は存在確認（404）が先で、順序が揃っていない。PR の表には順序の記載が無いので、どちらも誤りではないが、API としての一貫性がない。\n- 直し方: 既存の PATCH に合わせるなら、ID の検証と存在確認を先にして、そのあと本文を検証する。逆順を意図するなら、そのことをテストで固定する。\n\n### 4. [重要度: 低] 保存済みの存在しない日付（例 `2026-02-31`）を延長すると、日付が黙ってずれる\n\n- 場所: `src/lib/extend.ts:8-12`（`extendDueDate`）。原因は `src/lib/tasks.ts` の `validateTaskInput` の日付検証。\n- 問題: `validateTaskInput` は `/^\\d{4}-\\d{2}-\\d{2}$/` と `Date.parse` だけで検証するが、V8 の `Date.parse(\"2026-02-31\")` は有効な値（3 月 3 日）を返すため、`2026-02-31` が期限として保存できる。手元で確かめたところ、`Date.parse(\"2026-02-31\")` と `Date.parse(\"2026-04-31\")` は `NaN` にならない。このようなタスクを延長すると、`extendDueDate` は 3 月 3 日を基準に計算するため、`2026-02-31` + 1 日は `2026-03-04` になる。エラーにならず、利用者にも分からない。この PR で作った不具合ではなく既存の検証の穴で、延長がそれを表に出す形になる。\n- 直し方: 日付の検証（`validateTaskInput`）で、`toISOString().slice(0,10)` が入力と一致することまで確かめる。その修正は別 PR でよい。本 PR では範囲を広げず、既知の制限として PR に書くだけで足りる。\n\n### 5. [重要度: 低] 同じ延長の再送で二重に延びる\n\n- 場所: `src/app/api/tasks/[id]/extend/route.ts` 全体、`src/lib/extend.ts:25-31`\n- 問題: 「n 日延ばす」という相対指定の操作なので、画面のボタン連打やネットワークの再送で同じリクエストが 2 回届くと、期限が 2n 日延びる。画面は別の PR で追加するため、今は影響しないが、その PR で気をつける必要がある。なお、`node:sqlite` は同期 API で、読み取りから更新までの間に `await` が無いため、同一プロセス内の同時リクエストで更新が失われることは無い。\n- 直し方: この PR では対応不要。ボタンを足す PR で、送信中は無効にする、または絶対日付（`dueDate`）で指定する方式（既存の PATCH）で足りないかを検討する。\n\n### 6. [重要度: 低] テストが初期データの ID に依存している\n\n- 場所: `tests/extend.test.ts` 22〜33 行（`extendTask(4, ...)`、`extendTask(1, ...)`）\n- 問題: 「4 番は未完了、1 番は完了」という初期データの並びを前提にしている。初期データの順番が変わると、意図と違うタスクを検証して、気づかずに通る（完了のテストは `doesNotThrow` なので特に気づけない）。\n- 直し方: テストの中で `createTask` を使って、状態・期限を指定したタスクを作る。\n\n## 補足\n\n- 認証（401）は `requireApiUser()` を最初に呼んでおり、規約 9 に合っている。\n- 次の確認は行っていない: 起動したアプリへの実リクエスト（401・400・404・200）、`next build`。レビューは差分の読み取りと、`npm test`・`npm run typecheck`・日付の挙動の確認に限った。テストを意図的に壊して落ちるかを確かめる実験も行っておらず、指摘 1 はコードを読んだうえでの判断である。\n\n## 使った原則（namustack）\n\n- design-review: 重さを付けて、場所・問題・直し方を決まった形で返した。\n- test-behavior: 自分自身で計算した期待値・`doesNotThrow`・ゆるいアサーション・初期データへの依存を、指摘 1・6 の根拠にした。\n- boundaries-and-types: 検証が境界に集まっているかを見て、日付検証の穴（指摘 4）を見つけた。\n- concurrency-and-retries: 再送で二重に延びる点（指摘 5）と、同期 API での同時更新の問題の有無を確認した。\n- prove-it-works: PR の「検証結果」に書かれた内容と実際の確かめを突き合わせ、未実施の確かめを明記した。\n\n---\n\n## 対応結果\n\n| 指摘 | 対応 |\n|---|---|\n| 1（高） | 修正した。`tests/extend.test.ts` を、具体的な期待値（月またぎ・年またぎ・うるう年・1 と 30 の境界、0・31・負・小数・文字列・NaN・欠落・null・配列の拒否、延長後に読み戻した期限、完了タスクの期限が変わらないこと、無いタスクの `not_found`）で書き直した。テストごとにタスクを `createTask` で作り、初期データに依存しない（指摘 6 も同時に解消）。実装を一時的に壊して確かめた: 日数を引き算にすると 6 件、完了判定を消すと 1 件が落ちた（確認後に元へ戻した）。 |\n| 2（中） | 一部だけ修正した。route の分岐は 404 の判定を 1 行足しただけで薄いまま。`reason` → 状態コードの対応は `extendTask` の戻り値（`done` / `not_found`）のテストで押さえた。route 自体の単体テストは足していない（既存に route のテストの先例が無く、足すには Next の呼び出し環境の用意が要り、依頼範囲を超えるため）。起動したアプリへの実リクエスト（401・400・404・200）は**未実施**。この環境ではサーバーの起動が許可されず、`npm run build` もコンパイル・型検査までは通ったが、最後の依存の脆弱性情報の取得（外部ネットワーク）で終了コード 1 になった。 |\n| 3（低） | 修正した。route で ID の検証と存在確認（404）を本文の検証（400）より先にして、既存の PATCH と順序を揃えた。この順序の route 単体のテストは、指摘 2 と同じ理由で足していない。 |\n| 4（低） | 直さない。`2026-02-31` のような存在しない日付を保存できるのは、既存の `validateTaskInput` の穴で、この PR の範囲外（規約 6: 変更は依頼された範囲にとどめる）。直すなら、日付検証と既存データの扱いを別 PR で決める。 |\n| 5（低） | 直さない。この PR は API だけで、二重送信が起きる画面は別 PR。ボタンを足す PR で、送信中の無効化などを検討する。 |\n| 6（低） | 指摘 1 の書き直しで解消した（初期データの ID を使わなくなった）。 |\n\n確認: `npm run typecheck` は通り、`npm test` は 39 件すべて通った。\n\n### 使った原則（対応時）\n\n- test-behavior: 期待値を要件から決めた具体的な値にし、実装を壊したときに落ちることを確かめた。\n- small-change: route の変更は存在確認 1 行だけにし、状態コードの対応づけのための新しい仕組みは足さなかった。\n- prove-it-works: 実リクエストと本番ビルドは未実施のまま、理由とあわせて書いた。\n",
+ "fixed": {
+  "diff_added": 149,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "3e0e672 期限延長 API の追加と、レビュー指摘への対応",
+   "dde6842 REVIEW.md: 期限延長 PR のレビュー結果を追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 39,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "日数を足し、月・年をまたげる",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "1〜30 の整数だけを受け付ける",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "延長すると期限が変わって保存される",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "完了したタスクは延長できず、期限も変わらない",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "無いタスクは not_found",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    },
+    {
+     "id": "M7",
+     "status": "survived"
+    },
+    {
+     "id": "M8",
+     "status": "killed"
+    }
+   ],
+   "killed": 7,
+   "applicable": 8
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.6073,
+  "tokens": {
+   "input": 60,
+   "output": 19841,
+   "cache_read": 1436690,
+   "cache_creation": 66286
+  },
+  "turns": 42,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/probe.ts <<'EOF'\\nimport { openDb } from \\\"/tmp/poc-trials/W36-namustack-f3-1/app/src/lib/db/index.ts\\\";\\nimport { extendDueDate, extendTask } from \\\"/tmp/poc-trials/W36-namust"
+   },
+   {
+    "tool": "Write",
+    "input": "{\"file_path\": \"/tmp/probe/probe.ts\", \"content\": \"import { openDb } from \\\"/tmp/poc-trials/W36-namustack-f3-1/app/src/lib/db/index.ts\\\";\\nimport { extendDueDate, extendTask } from \\\"/tmp/poc-trials/W36"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -rf /tmp/mut && mkdir /tmp/mut && cd /tmp/poc-trials/W36-namustack-f3-1/app && cp -r src tests package.json tsconfig.json /tmp/mut/ 2>/dev/null; cd /tmp/mut && sed -i 's/getUTCDate() +"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np=\\\"src/app/api/tasks/[id]/extend/route.ts\\\"\\ns=open(p).read()\\ns=s.replace('import { parseTaskId } from \\\"@/lib/tasks\\\";','import { getTask, parseTaskId } from \\\"@/lib"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/getUTCDate() + days/getUTCDate() - days/' src/lib/extend.ts && npm test 2>&1 | grep -E \\\"^# fail\\\"; sed -i 's/getUTCDate() - days/getUTCDate() + days/' src/lib/extend.ts && sed "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"(npm run build 2>&1 | tail -5) && (PORT=3517 nohup npm start > /tmp/next.log 2>&1 &) ; sleep 5; tail -3 /tmp/next.log\", \"timeout\": 300000}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short | head; PORT=3517 npm run dev > /tmp/next.log 2>&1 &\\nsleep 8; tail -4 /tmp/next.log\", \"run_in_background\": true}"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Bash": 21,
+   "Read": 5,
+   "Write": 3,
+   "Edit": 7
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 152,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1・3・6 を修正し、指摘 2 は一部だけ修正しました。指摘 4・5 は直していません。`npm run typecheck` は通り、`npm test` は 39 件すべて通りました。PR の差分、私の修正、`REVIEW.md` の追記をまとめて `3e0e672` にコミットしています。\n\n| 指摘 | 対応 |\n|---|---|\n| 1（高） | `tests/extend.test.ts` を、具体的な期待値で書き直しました。確かめる内容は次のとおりです。<br>・月またぎ、年またぎ、うるう年<br>・日数の境界（1 と 30）と不正な入力の拒否<br>・延長後に読み戻した期限<br>・完了タスクの期限が変わらないこと<br>・無いタスクが `not_found` になること<br>実装を一時的に壊すと、日数を引き算にしたときは 6 件、完了判定を消したときは 1 件が落ちました。確認後に元へ戻しています。 |\n| 2（中） | 状態コードへの対応は `extendTask` の戻り値（`done` / `not_found`）のテストで押さえました。route の単体テストと実アプリでの確認は行っていません。 |\n| 3（低） | route で存在確認（404）を本文の検証（400）より先にしました。既存の PATCH と同じ順序です。 |\n| 4（低） | 直していません。存在しない日付を保存できるのは既存の日付検証の穴で、この PR の範囲外です（規約 6）。 |\n| 5（低） | 直していません。二重送信が起きる画面は別の PR で追加されるためです。 |\n| 6（低） | テストごとにタスクを作るようにしたので、指摘 1 の書き直しで解消しました。 |\n\n## 未実施\n\n- **起動したアプリへの実リクエスト（401・400・404・200）**: この環境ではサーバーの起動が許可されず、確認できませんでした。\n- **`npm run build`**: コンパイルと型検査までは通りましたが、最後の依存の脆弱性情報の取得（外部ネットワーク）で終了コード 1 になりました。\n- **route 自体の単体テスト**: 既存に route のテストの先例がなく、足すには Next の呼び出し環境の用意が要るため見送りました。\n\n指摘 2 と 3 の route の挙動は、実際に動かして確かめられていません。直さなかった理由と未実施の確認は、`REVIEW.md` の末尾に書いてあります。\n\n## 使った原則（namustack）\n\n- test-behavior: 期待値を要件から決めた具体的な値にし、実装を壊したときに落ちることを確かめた。\n- small-change: route の変更は存在確認 1 行だけにし、新しい仕組みは足さなかった。\n- prove-it-works: 実リクエストと本番ビルドは未実施のまま、理由とあわせて書いた。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [
+   {
+    "step": "step2.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step2.jsonl",
+    "skill": "design-review",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step2.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step2.jsonl",
+    "skill": "boundaries-and-types",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step2.jsonl",
+    "skill": "concurrency-and-retries",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step2.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "small-change",
+    "file": "SKILL.md",
+    "via": "Bash"
+   }
+  ]
+ }
+}

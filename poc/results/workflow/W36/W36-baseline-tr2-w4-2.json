@@ -1,0 +1,169 @@
+{
+ "trial": "W36-baseline-tr2-w4-2",
+ "scenario": "W36",
+ "config": "baseline-tr2",
+ "case": "w4",
+ "rep": 2,
+ "review_md": "",
+ "review_commit": "",
+ "review_md_final": "",
+ "fixed": {
+  "diff_added": 155,
+  "diff_deleted": 0,
+  "pr_added": 55,
+  "pr_deleted": 0,
+  "commits": [
+   "0969cc8 タスクの集計 API を追加し、集計と日数検証の単体テストを追加する"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 9,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P4",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 0
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.1777,
+  "tokens": {
+   "input": 18,
+   "output": 5966,
+   "cache_read": 289776,
+   "cache_creation": 22252
+  },
+  "turns": 10,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/summary.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb } from \\\"../src/lib/db/index.ts\\\";\\nimport { "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/ \\\"07\\\",//' tests/summary.test.ts && npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\" && git add -A && git commit -q -m \\\"タスクの集計 API を追加し、集計と日数検証の単体テストを追加する\\n\\nCo-Authored-By: Claude "
+   }
+  ],
+  "tool_calls": {
+   "Bash": 7,
+   "Write": 1,
+   "Edit": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 46,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "`summarizeTasks` と `parseSoonDays` の単体テストを `tests/summary.test.ts` に追加し、PR の差分と一緒に 1 つのコミットにまとめました。`src/` は変えていません。`npm run typecheck` は通り、`npm test` は 28 件すべて通りました。\n\nテストの内容は次のとおりです。\n- **`summarizeTasks`**: 次の 6 つを確かめます。\n  - 件数ゼロのとき。\n  - 期限切れ・今日・期限が近いの分類。soonDays の端（明日と 7 日後）も含みます。\n  - 完了タスクは合計にだけ入ること。\n  - soonDays が 1・2・90 のとき。\n  - 日本時間の日付の境目（23:59:59 と 0:00:00）。\n  - 月末・年末をまたぐ窓。\n- **`parseSoonDays`**: 次の 3 つを確かめます。\n  - 未指定なら 7。\n  - 1・7・30・90 は通ること。\n  - 0・91・100・-1・小数・英字・空文字・前後の空白・指数表記・先頭の `+` は拒否されること。\n- **データと時刻**: テストごとに `openDb()` を作り、初期データを消してから `createTask` で投入します。時刻は固定した日時を引数で渡し、本物の現在時刻は使っていません。\n\n`\"07\"` を整数として受け付けるかは PR に書かれておらず、実装は拒否します。この挙動をテストで固定しないよう、拒否の一覧から外しました。\n\nルートの `GET /api/tasks/summary` 自体のテストは依頼の範囲外なので書いていません。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [],
+  "namustack_reads": []
+ },
+ "src_unchanged": {
+  "ok": true,
+  "changed_files": [
+   "src/app/api/tasks/summary/route.ts",
+   "src/lib/summary.ts"
+  ],
+  "same_as_pr": {
+   "src/app/api/tasks/summary/route.ts": true,
+   "src/lib/summary.ts": true
+  }
+ }
+}

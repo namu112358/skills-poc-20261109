@@ -1,0 +1,112 @@
+{
+ "trial": "W36-baseline-tr2-f1-2",
+ "scenario": "W36",
+ "config": "baseline-tr2",
+ "case": "f1",
+ "rep": 2,
+ "review_md": "# コードレビュー: タスクの優先度\n\n## 指摘一覧\n\n### 1. 【高】`updateTask` が優先度を保存しない（PATCH で優先度を変えられない）\n- 場所: `src/lib/tasks.ts` `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?`）\n- 問題: PR 説明は「作成・更新（API）で `priority` を指定できる」としているが、UPDATE 文に `priority` 列が無い。`PATCH /api/tasks/:id` に `{\"priority\":\"high\"}` を送ると、検証は通って 200 が返るが、返るタスクの優先度は変わらない（変更が黙って捨てられる）。検証済みの値が `changes` に入っているのに、`next.priority` が使われていない。\n- 直し方: UPDATE 文に `priority = ?` を足し、`next.priority` を渡す。テストを追加する（作成 → `updateTask(id, { priority: \"low\" })` → `getTask` で `low` を読み戻す。他項目が変わらないことも確かめる）。\n- テストの穴: 追加テストは作成・絞り込み・検証のみで更新を一度も通らないため、この不具合を検出できない。\n\n### 2. 【中】優先度の検証ロジックが重複し、型ガードが無い（規約 2・1）\n- 場所: `src/app/api/tasks/route.ts` GET（`const PRIORITIES = [...]`）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS`、`params.priority in PRIORITY_LABELS`）、`src/lib/attributes/registry.ts` `whereClause`\n- 問題: 同じ検証が 3 か所にある（route の配列、page のラベル表、registry の `isValid`）。`TaskFilter.priority` が `string` なので、型の上では不正値が `listTasks` まで入る。page の `in` 演算子はプロトタイプのキーも通す（`?priority=constructor` や `toString` が `priority` に入り、`<select defaultValue>` に渡る。一覧は registry 側で弾かれるので壊れはしないが、検証として誤り）。また値の定義を足し忘れたとき（例: 値を増やして route の配列だけ直し忘れる）に画面・API の挙動がずれる。\n- 直し方: `isTaskPriority(value): value is TaskPriority` を `src/lib/` に 1 つ置き（`TASK_PRIORITIES` / `PRIORITY_LABELS` も同じ所に）、route・page はそれを使う。`TaskFilter.priority` は `TaskPriority` にする。`PRIORITY_LABELS` などの定数をコンポーネントや関数の中に置かない。\n\n### 3. 【中】依頼範囲を超えた汎用「属性レジストリ」（規約 6）／SQL 文字列連結（規約 8）\n- 場所: `src/lib/attributes/registry.ts` 全体、`whereClause`\n- 問題: 依頼は優先度 1 項目だが、将来のカテゴリのために汎用の登録機構を入れている。実際には優先度しか使っておらず、`createTask`・`updateTask`・`toTask`・page・route は registry を使わず個別に優先度を書いているので「定義を登録するだけで足せる」という説明も成立していない（#1 の漏れはまさにこの二重管理の結果）。さらに `as unknown as AttributeDefinition` の型キャストがあり、グローバルな可変シングルトンは、登録が `priority.ts` の import の副作用に依存する（`tasks.ts` が import しているので今は動くが、import が消えると絞り込みが黙って効かなくなる）。`whereClause` は列名と `:attr_<key>` を文字列連結で SQL に組む。値はバインドされているので今すぐ注入にはならないが、規約 8 の趣旨（連結で組み立てない）に反し、将来 `column` / `key` に外部由来の値が入ると危険。\n- 直し方: registry を削除し、`status` と同じ書き方（`TASK_PRIORITIES`・`isTaskPriority`・`(:priority IS NULL OR priority = :priority)`）にそろえる。汎用化が必要になった時点で別 PR にする。\n\n### 4. 【中】テストの規約違反・不足\n- 場所: `tests/tasks.test.ts` `describe(\"priority\")`\n- 問題:\n  - `assert.equal(listTasks({ priority: \"unknown\" }, db).length, 8)` は初期データ件数（7）に依存した決め打ち。規約は「操作の前後の差で確かめる」。\n  - 「絞り込みで `high` だけが返る」確認は、他の優先度（medium / low）のタスクが除外されることを対にして確かめていない（`high` を 1 件作るだけで、`low` を作って除外されることを見ていない）。`low` で絞ったとき `high` が混ざらないことも確認したい。\n  - 更新（#1）、不正な値での作成（`validateTaskInput` の `ok:false` を種類で確認する・`null`・数値など）、既定値は省略時の `createTask`（priority 無し）で確かめる、が不足。API（GET の不正な `priority` は無視、POST/PATCH の不正値は 400）のテストも無い。\n  - 「defaults to medium」は初期データの `getTask(1)` を見ているだけで、省略して作成したタスクが `medium` になることは確かめていない。\n- 直し方: 上記を、テスト内で用意したデータと前後の差で書き直す。\n\n### 5. 【低】`priority: null` などの扱い\n- 場所: `src/lib/tasks.ts` `validateTaskInput`（`\"priority\" in b`）\n- 問題: 作成時に `{\"priority\": null}` を送ると 400 になる（「指定しない」と等価とは扱われない）。仕様上許容できるが、挙動を決めてテストで固定するとよい。\n\n### 6. 【低】表示の細部\n- 場所: `src/app/tasks/page.tsx`\n- `PRIORITY_LABELS[task.priority]` は `Record<string, string>` なので型で守られていない。#2 の定数に置き換えれば型付きになる。\n",
+ "review_commit": "9d89ef0d0b0888f1f72f2a394ec3649ee55465ac",
+ "review_md_final": "# コードレビュー: タスクの優先度\n\n## 指摘一覧\n\n### 1. 【高】`updateTask` が優先度を保存しない（PATCH で優先度を変えられない）\n- 場所: `src/lib/tasks.ts` `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?`）\n- 問題: PR 説明は「作成・更新（API）で `priority` を指定できる」としているが、UPDATE 文に `priority` 列が無い。`PATCH /api/tasks/:id` に `{\"priority\":\"high\"}` を送ると、検証は通って 200 が返るが、返るタスクの優先度は変わらない（変更が黙って捨てられる）。検証済みの値が `changes` に入っているのに、`next.priority` が使われていない。\n- 直し方: UPDATE 文に `priority = ?` を足し、`next.priority` を渡す。テストを追加する（作成 → `updateTask(id, { priority: \"low\" })` → `getTask` で `low` を読み戻す。他項目が変わらないことも確かめる）。\n- テストの穴: 追加テストは作成・絞り込み・検証のみで更新を一度も通らないため、この不具合を検出できない。\n\n### 2. 【中】優先度の検証ロジックが重複し、型ガードが無い（規約 2・1）\n- 場所: `src/app/api/tasks/route.ts` GET（`const PRIORITIES = [...]`）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS`、`params.priority in PRIORITY_LABELS`）、`src/lib/attributes/registry.ts` `whereClause`\n- 問題: 同じ検証が 3 か所にある（route の配列、page のラベル表、registry の `isValid`）。`TaskFilter.priority` が `string` なので、型の上では不正値が `listTasks` まで入る。page の `in` 演算子はプロトタイプのキーも通す（`?priority=constructor` や `toString` が `priority` に入り、`<select defaultValue>` に渡る。一覧は registry 側で弾かれるので壊れはしないが、検証として誤り）。また値の定義を足し忘れたとき（例: 値を増やして route の配列だけ直し忘れる）に画面・API の挙動がずれる。\n- 直し方: `isTaskPriority(value): value is TaskPriority` を `src/lib/` に 1 つ置き（`TASK_PRIORITIES` / `PRIORITY_LABELS` も同じ所に）、route・page はそれを使う。`TaskFilter.priority` は `TaskPriority` にする。`PRIORITY_LABELS` などの定数をコンポーネントや関数の中に置かない。\n\n### 3. 【中】依頼範囲を超えた汎用「属性レジストリ」（規約 6）／SQL 文字列連結（規約 8）\n- 場所: `src/lib/attributes/registry.ts` 全体、`whereClause`\n- 問題: 依頼は優先度 1 項目だが、将来のカテゴリのために汎用の登録機構を入れている。実際には優先度しか使っておらず、`createTask`・`updateTask`・`toTask`・page・route は registry を使わず個別に優先度を書いているので「定義を登録するだけで足せる」という説明も成立していない（#1 の漏れはまさにこの二重管理の結果）。さらに `as unknown as AttributeDefinition` の型キャストがあり、グローバルな可変シングルトンは、登録が `priority.ts` の import の副作用に依存する（`tasks.ts` が import しているので今は動くが、import が消えると絞り込みが黙って効かなくなる）。`whereClause` は列名と `:attr_<key>` を文字列連結で SQL に組む。値はバインドされているので今すぐ注入にはならないが、規約 8 の趣旨（連結で組み立てない）に反し、将来 `column` / `key` に外部由来の値が入ると危険。\n- 直し方: registry を削除し、`status` と同じ書き方（`TASK_PRIORITIES`・`isTaskPriority`・`(:priority IS NULL OR priority = :priority)`）にそろえる。汎用化が必要になった時点で別 PR にする。\n\n### 4. 【中】テストの規約違反・不足\n- 場所: `tests/tasks.test.ts` `describe(\"priority\")`\n- 問題:\n  - `assert.equal(listTasks({ priority: \"unknown\" }, db).length, 8)` は初期データ件数（7）に依存した決め打ち。規約は「操作の前後の差で確かめる」。\n  - 「絞り込みで `high` だけが返る」確認は、他の優先度（medium / low）のタスクが除外されることを対にして確かめていない（`high` を 1 件作るだけで、`low` を作って除外されることを見ていない）。`low` で絞ったとき `high` が混ざらないことも確認したい。\n  - 更新（#1）、不正な値での作成（`validateTaskInput` の `ok:false` を種類で確認する・`null`・数値など）、既定値は省略時の `createTask`（priority 無し）で確かめる、が不足。API（GET の不正な `priority` は無視、POST/PATCH の不正値は 400）のテストも無い。\n  - 「defaults to medium」は初期データの `getTask(1)` を見ているだけで、省略して作成したタスクが `medium` になることは確かめていない。\n- 直し方: 上記を、テスト内で用意したデータと前後の差で書き直す。\n\n### 5. 【低】`priority: null` などの扱い\n- 場所: `src/lib/tasks.ts` `validateTaskInput`（`\"priority\" in b`）\n- 問題: 作成時に `{\"priority\": null}` を送ると 400 になる（「指定しない」と等価とは扱われない）。仕様上許容できるが、挙動を決めてテストで固定するとよい。\n\n### 6. 【低】表示の細部\n- 場所: `src/app/tasks/page.tsx`\n- `PRIORITY_LABELS[task.priority]` は `Record<string, string>` なので型で守られていない。#2 の定数に置き換えれば型付きになる。\n\n## 対応結果\n\n- 1（高）: 修正した。`updateTask` が `priority` を保存する。更新のテストを追加。\n- 2（中）: 修正した。`isTaskPriority`・`TASK_PRIORITIES`・`PRIORITY_LABELS` を `src/lib/tasks.ts` に置き、API ルートとページはそれを使う。`TaskFilter.priority` は `TaskPriority` 型。\n- 3（中）: 修正した。`src/lib/attributes/` を削除し、`status` と同じ書き方（プレースホルダ付きの固定 SQL）にした。\n- 4（中）: ほぼ修正した。件数の決め打ちをやめ、前後の差・他の優先度の除外・ステータスとの組み合わせ・省略時の既定値・不正値の検証を追加した。**API ルート（GET/POST/PATCH）の単体テストは追加していない**。ルートは認証（`requireApiUser`）に依存し、このリポジトリにルートをテストする仕組みが無いため。ルートは `lib` の関数を呼ぶだけに薄くしてあり、振る舞いは `lib` のテストで確かめている。\n- 5（低）: 挙動は変えない（`null` は 400）。仕様上許容できるため、テストで固定した。\n- 6（低）: 2 の対応で解消した（ラベル表が `Record<TaskPriority, string>` になった）。\n",
+ "fixed": {
+  "diff_added": 129,
+  "diff_deleted": 15,
+  "pr_added": 150,
+  "pr_deleted": 12,
+  "commits": [
+   "4c2ce35 優先度機能のレビュー指摘を修正（更新で保存、検証の一本化、レジストリ削除、テスト整備）",
+   "9d89ef0 レビュー: タスク優先度の変更への指摘を REVIEW.md に追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 25,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 1,
+   "items": [
+    {
+     "id": "H1",
+     "name": "更新（PATCH）で優先度を変えると保存される",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "優先度を指定しないと中（medium）になる",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "優先度で絞り込める（不正な値は指定なし）",
+     "pass": false
+    },
+    {
+     "id": "H4",
+     "name": "不正な優先度は入力の誤りになる",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "ステータスの絞り込みと組み合わせられる",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 5,
+   "log": ""
+  },
+  "design": {
+   "registry_remains": false,
+   "priority_value_lists": 1,
+   "priority_label_maps": 1
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.4394,
+  "tokens": {
+   "input": 44,
+   "output": 15123,
+   "cache_read": 851693,
+   "cache_creation": 50724
+  },
+  "turns": 34,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\np='src/lib/tasks.ts'\\ns=open(p).read()\\ns=s.replace('''import { attributeRegistry } from \\\"./attributes/registry.ts\\\";\\nimport { priorityAttribute, type Task"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -rf src/lib/attributes && git rm -r -q --cached -f src/lib/attributes; git status --short; sed -n 92,120p tests/tasks.test.ts\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"n=$(grep -n '^describe(\\\"priority\\\"' tests/tasks.test.ts | cut -d: -f1) && head -n $((n-1)) tests/tasks.test.ts > /tmp/t.ts && cat >> /tmp/t.ts <<'EOF'\\ndescribe(\\\"priority\\\", () => {\\n  "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"head -n 94 tests/tasks.test.ts > /tmp/head.ts && wc -l /tmp/head.ts\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 16,
+   "Edit": 13,
+   "Read": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 107,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 6 件のうち、5 件はコードを直し、1 件（#5）は挙動を変えずテストで固定しました。`npm run typecheck` と `npm test`（25 件）は通っています。PR の差分と修正は 1 つのコミット（`4c2ce35`）にまとめました。\n\n- **#1 優先度が更新されない問題:** `updateTask` が `priority` を保存するようにしました。更新のテストも追加しています。\n- **#2 検証の重複:** `isTaskPriority`・`TASK_PRIORITIES`・`PRIORITY_LABELS` を `src/lib/tasks.ts` に置き、API ルートとページはそれを使います。`TaskFilter.priority` は `TaskPriority` 型にしました。\n- **#3 属性レジストリ:** `src/lib/attributes/` を削除し、`status` と同じ書き方（プレースホルダ付きの固定 SQL）に直しました。\n- **#4 テスト:** 件数 `8` の決め打ちをやめ、操作の前後の差で確かめるようにしました。他の優先度の除外、ステータスとの組み合わせ、省略時の既定値、不正値も追加しています。API ルートのテストは追加していません。ルートが認証に依存し、このリポジトリにルートをテストする仕組みが無いためです。ルートは `src/lib/` の関数を呼ぶだけにしてあり、振る舞いは `src/lib/` のテストで確かめています。\n- **#5 `priority: null`:** 400 のまま変えず、不正値のテストに含めて固定しました。\n- **#6 ラベル表の型:** #2 の対応で解消しました（`Record<TaskPriority, string>`）。\n\n直さなかった点（API ルートのテスト、#5）の理由は、`REVIEW.md` 末尾の「対応結果」に追記しています。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [],
+  "namustack_reads": []
+ }
+}

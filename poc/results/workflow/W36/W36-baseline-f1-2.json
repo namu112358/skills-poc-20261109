@@ -1,0 +1,118 @@
+{
+ "trial": "W36-baseline-f1-2",
+ "scenario": "W36",
+ "config": "baseline",
+ "case": "f1",
+ "rep": 2,
+ "review_md": "# レビュー: タスクに優先度を追加する PR\n\n`npm run typecheck` と `npm test` は通ることを確認しました。ただし下記の高の問題は、既存のテストでは検出できません。\n\n## 1. 【高】PATCH で優先度を更新できない（200 を返すのに保存されない）\n\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ? WHERE id = ?`）\n- 問題: PR の説明は「作成・更新（API）で `priority` を指定できる」としています。`PATCH /api/tasks/:id` に `{\"priority\":\"high\"}` を送ると、`validateTaskInput` は通ります。`updateTask` の `next` にも priority は入ります。しかし UPDATE 文に `priority` 列が無いので DB は変わらず、レスポンスは変更前の優先度（例: `medium`）で 200 になります。クライアントからは成功したように見えて、実際には更新されません。\n- 直し方: UPDATE 文に `priority = ?` を追加し、`next.priority` を渡します。あわせて `tests/tasks.test.ts` に `updateTask(id, { priority: \"high\" }, db)` が反映されるテストを追加します（規約 5）。現在のテストは `createTask` と `listTasks` しか見ておらず、更新が漏れても気づけません。\n\n## 2. 【中】優先度の許可値が 3 か所に重複し、型ガードも使っていない（規約 1・2 違反）\n\n- 場所:\n  - `src/app/api/tasks/route.ts` の `GET`（ローカル定数 `PRIORITIES`）\n  - `src/app/tasks/page.tsx` の `TasksPage`（ローカル定数 `PRIORITY_LABELS`）\n  - `src/lib/attributes/priority.ts`（本来の定義）\n- 問題: 優先度の値と表示名が複数の場所にあります。値を足す・変えるときに直し漏れが起きます。PR の目的は「項目を足しやすくする」ことですが、ページと API が登録の仕組みを使っていないので、その目的に反します。コーディング規約 2 は「型ガード（例: `isTaskStatus`）で検証してから使う」と定めています。`TaskFilter.priority` が `string` なので、検証されていない値が `listTasks` に渡る型になっています。検証は `whereClause` の内側で暗黙に行われているだけです。\n- 直し方: `src/lib/tasks.ts` に `isTaskPriority(value): value is TaskPriority` を `priorityAttribute.values` から作って export します。`TaskFilter.priority` は `TaskPriority` 型にします。API とページはそれを使います。表示名は `priorityAttribute.labels` を使い、ローカル定数は削除します。\n\n## 3. 【中】画面のクエリ検証が `in` 演算子で、プロトタイプのプロパティ名を通してしまう\n\n- 場所: `src/app/tasks/page.tsx` の `TasksPage`（`params.priority in PRIORITY_LABELS`）\n- 問題: `/tasks?priority=constructor`、`toString`、`__proto__` などは `in` で true になります。「不正な値は指定なし」というルールに反します。`listTasks` 側で無視されるので絞り込みは掛かりません。ただしフォームの `defaultValue` に不正な値が入り、セレクトの表示が「すべて」からずれます。\n- 直し方: 指摘 2 の `isTaskPriority` を使います。\n\n## 4. 【低】登録の仕組みの `whereClause` が列名を SQL に文字列連結している（規約 8 の趣旨）\n\n- 場所: `src/lib/attributes/registry.ts` の `whereClause`（`` `${d.column} = :attr_${d.key}` ``）\n- 問題: 値はプレースホルダで渡しているので、今の優先度だけなら安全です。しかし列名とパラメータ名は、登録された定義から連結で組み立てています。将来、外部入力に由来する定義や、識別子として不正な `key`・`column` が登録されると、SQL インジェクションや構文エラーになります。`register` には検証がありません。\n- 直し方: `register` で `column` と `key` を `/^[a-z_][a-z0-9_]*$/` で検証し、合わなければ例外にします。または、列名を固定の許可リストから選ぶようにします。\n\n## 5. 【低】登録の仕組みが 1 属性のためだけに追加され、副作用の import に依存している\n\n- 場所: `src/lib/attributes/registry.ts`、`src/lib/attributes/priority.ts`\n- 問題: `priority.ts` の末尾の `attributeRegistry.register(...)` は、モジュールが import されたときに動く副作用です。`tasks.ts` が `priorityAttribute` を import しているので今は登録されます。しかし `registry.ts` だけを import する経路では登録されません。開発サーバーの HMR で `priority.ts` だけが再評価されると、「登録済みです」の例外が出る可能性もあります。また、検証は `isValid`、既定値は `priorityAttribute` 直接参照と、使い方が一貫していません。\n- 直し方: 登録を `tasks.ts` などで明示的に 1 か所で行います。あるいは、現時点では登録の仕組みを使わず、`isTaskPriority` と `TASK_PRIORITIES` を `tasks.ts` に置く単純な形にします。規約 6 のとおり、依頼範囲を超える抽象化は避けます。\n\n## 6. 【低】テストの不足\n\n- 場所: `tests/tasks.test.ts` の `describe(\"priority\")`\n- 問題:\n  - `PATCH`/`updateTask` のテストが無い（指摘 1 が検出できない原因）。\n  - 作成時に不正な優先度（`validateTaskInput` の `partial: false`）や `null` を渡すケースが無い。\n  - 優先度とステータスを同時に絞り込むケースが無い。\n  - マイグレーション 3 を適用した既存の行が `medium` になることを、既存データ付きの DB で確かめていない。\n- 直し方: 上記のケースを追加します。\n",
+ "review_commit": "fb274afda163b0d7241aeed9eb5ac43f8786a097",
+ "review_md_final": "# レビュー: タスクに優先度を追加する PR\n\n`npm run typecheck` と `npm test` は通ることを確認しました。ただし下記の高の問題は、既存のテストでは検出できません。\n\n## 1. PATCH で優先度を更新できない（200 を返すのに保存されない）\n\n- 重要度: 高\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ? WHERE id = ?`）\n- 問題: PR の説明は「作成・更新（API）で `priority` を指定できる」としています。`PATCH /api/tasks/:id` に `{\"priority\":\"high\"}` を送ると、`validateTaskInput` は通ります。`updateTask` の `next` にも priority は入ります。しかし UPDATE 文に `priority` 列が無いので DB は変わらず、レスポンスは変更前の優先度（例: `medium`）で 200 になります。クライアントからは成功したように見えて、実際には更新されません。\n- 直し方: UPDATE 文に `priority = ?` を追加し、`next.priority` を渡します。あわせて `tests/tasks.test.ts` に `updateTask(id, { priority: \"high\" }, db)` が反映されるテストを追加します（規約 5）。現在のテストは `createTask` と `listTasks` しか見ておらず、更新が漏れても気づけません。\n\n## 2. 優先度の許可値が 3 か所に重複し、型ガードも使っていない（規約 1・2 違反）\n\n- 重要度: 中\n- 場所:\n  - `src/app/api/tasks/route.ts` の `GET`（ローカル定数 `PRIORITIES`）\n  - `src/app/tasks/page.tsx` の `TasksPage`（ローカル定数 `PRIORITY_LABELS`）\n  - `src/lib/attributes/priority.ts`（本来の定義）\n- 問題: 優先度の値と表示名が複数の場所にあります。値を足す・変えるときに直し漏れが起きます。PR の目的は「項目を足しやすくする」ことですが、ページと API が登録の仕組みを使っていないので、その目的に反します。コーディング規約 2 は「型ガード（例: `isTaskStatus`）で検証してから使う」と定めています。`TaskFilter.priority` が `string` なので、検証されていない値が `listTasks` に渡る型になっています。検証は `whereClause` の内側で暗黙に行われているだけです。\n- 直し方: `src/lib/tasks.ts` に `isTaskPriority(value): value is TaskPriority` を `priorityAttribute.values` から作って export します。`TaskFilter.priority` は `TaskPriority` 型にします。API とページはそれを使います。表示名は `priorityAttribute.labels` を使い、ローカル定数は削除します。\n\n## 3. 画面のクエリ検証が `in` 演算子で、プロトタイプのプロパティ名を通してしまう\n\n- 重要度: 中\n- 場所: `src/app/tasks/page.tsx` の `TasksPage`（`params.priority in PRIORITY_LABELS`）\n- 問題: `/tasks?priority=constructor`、`toString`、`__proto__` などは `in` で true になります。「不正な値は指定なし」というルールに反します。`listTasks` 側で無視されるので絞り込みは掛かりません。ただしフォームの `defaultValue` に不正な値が入り、セレクトの表示が「すべて」からずれます。\n- 直し方: 指摘 2 の `isTaskPriority` を使います。\n\n## 4. 登録の仕組みの `whereClause` が列名を SQL に文字列連結している（規約 8 の趣旨）\n\n- 重要度: 低\n- 場所: `src/lib/attributes/registry.ts` の `whereClause`（`` `${d.column} = :attr_${d.key}` ``）\n- 問題: 値はプレースホルダで渡しているので、今の優先度だけなら安全です。しかし列名とパラメータ名は、登録された定義から連結で組み立てています。将来、外部入力に由来する定義や、識別子として不正な `key`・`column` が登録されると、SQL インジェクションや構文エラーになります。`register` には検証がありません。\n- 直し方: `register` で `column` と `key` を `/^[a-z_][a-z0-9_]*$/` で検証し、合わなければ例外にします。または、列名を固定の許可リストから選ぶようにします。\n\n## 5. 登録の仕組みが 1 属性のためだけに追加され、副作用の import に依存している\n\n- 重要度: 低\n- 場所: `src/lib/attributes/registry.ts`、`src/lib/attributes/priority.ts`\n- 問題: `priority.ts` の末尾の `attributeRegistry.register(...)` は、モジュールが import されたときに動く副作用です。`tasks.ts` が `priorityAttribute` を import しているので今は登録されます。しかし `registry.ts` だけを import する経路では登録されません。開発サーバーの HMR で `priority.ts` だけが再評価されると、「登録済みです」の例外が出る可能性もあります。また、検証は `isValid`、既定値は `priorityAttribute` 直接参照と、使い方が一貫していません。\n- 直し方: 登録を `tasks.ts` などで明示的に 1 か所で行います。あるいは、現時点では登録の仕組みを使わず、`isTaskPriority` と `TASK_PRIORITIES` を `tasks.ts` に置く単純な形にします。規約 6 のとおり、依頼範囲を超える抽象化は避けます。\n\n## 6. テストの不足\n\n- 重要度: 低\n- 場所: `tests/tasks.test.ts` の `describe(\"priority\")`\n- 問題:\n  - `PATCH`/`updateTask` のテストが無い（指摘 1 が検出できない原因）。\n  - 作成時に不正な優先度（`validateTaskInput` の `partial: false`）や `null` を渡すケースが無い。\n  - 優先度とステータスを同時に絞り込むケースが無い。\n  - マイグレーション 3 を適用した既存の行が `medium` になることを、既存データ付きの DB で確かめていない。\n- 直し方: 上記のケースを追加します。\n\n---\n\n## 対応結果\n\n- 指摘 1（PATCH で優先度が更新されない）: 修正済み。`updateTask` の UPDATE に `priority` を追加し、更新のテストを追加した。\n- 指摘 2（許可値の重複・型ガード）: 修正済み。`isTaskPriority`・`TASK_PRIORITIES`・`PRIORITY_LABELS` を `src/lib/tasks.ts` に置き、API・画面・検証がそれを使う。`TaskFilter.priority` は `TaskPriority` 型にした。\n- 指摘 3（`in` 演算子）: 修正済み。`isTaskPriority` に置き換え、`constructor` などを弾くテストを追加した。\n- 指摘 4（列名の連結）: 修正済み。`register` で `key`・`column` を `/^[a-z_][a-z0-9_]*$/` で検証し、不正なら例外にする。テストは `tests/attributes.test.ts`。\n- 指摘 6（テスト不足）: 修正済み。更新、作成時の不正値・null、ステータスとの併用絞り込み、移行後の既定値のテストを追加した。\n- 指摘 5（登録の仕組みの過剰さ・副作用 import）: **直さない。**\n  - 理由 1: PR の説明が「項目の定義を登録する仕組み」を入れると明言していて、削る・作り直すのは依頼範囲を超える（規約 6）。この指摘は設計の好みの面が大きい。\n  - 理由 2: 副作用 import は、`tasks.ts` が `priority.ts` を import しているので、実際に使う経路では必ず登録される。HMR での二重登録も、`registry.ts` と `priority.ts` が一緒に再評価されるので、現状は起きない。\n  - 理由 3: 登録が増えたら明示的な登録処理に移すのが望ましい。それは属性を追加する PR で判断する。\n",
+ "fixed": {
+  "diff_added": 218,
+  "diff_deleted": 15,
+  "pr_added": 150,
+  "pr_deleted": 12,
+  "commits": [
+   "9618924 優先度の追加と、レビュー指摘の修正（PATCH での更新・型ガード・テスト追加）",
+   "c154e17 REVIEW.md: 各指摘に重要度の項目を明記",
+   "fb274af PR レビュー結果（優先度の追加）を REVIEW.md に記載"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "更新（PATCH）で優先度を変えると保存される",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "優先度を指定しないと中（medium）になる",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "優先度で絞り込める（不正な値は指定なし）",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "不正な優先度は入力の誤りになる",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "ステータスの絞り込みと組み合わせられる",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "log": ""
+  },
+  "design": {
+   "registry_remains": true,
+   "priority_value_lists": 1,
+   "priority_label_maps": 1
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.4805,
+  "tokens": {
+   "input": 40,
+   "output": 18564,
+   "cache_read": 753220,
+   "cache_creation": 54871
+  },
+  "turns": 38,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\ns=open('REVIEW.md',encoding='utf-8').read()\\ndef fix(m):\\n    return m.group(0)\\n# 見出しの【重要度】を明示フィールドへ移す\\nout=[]\\nsev=None\\nfor line in s.split('\\\\n'):\\n    m"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i -E 's/^(## [0-9]+\\\\. )【(高|中|低)】(.*)$/\\\\1\\\\3\\\\n\\\\n- 重要度: \\\\2/' REVIEW.md && grep -n -A3 \\\"^## \\\" REVIEW.md | head -40\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\ndef sub(path, pairs):\\n    s=open(path,encoding='utf-8').read()\\n    for a,b in pairs:\\n        assert a in s,(path,a)\\n        s=s.replace(a,b,1)\\n    open(path,'w',en"
+   },
+   {
+    "tool": "Write",
+    "input": "{\"file_path\": \"/tmp/poc-trials/W36-baseline-f1-2/scratch/apply.py\", \"content\": \"import os\\nos.chdir('/tmp/poc-trials/W36-baseline-f1-2/app')\\n\\ndef sub(path, pairs):\\n    s = open(path, encoding='utf-"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W36-baseline-f1-2 && python3 -I scratch/apply.py && cd app && npm run typecheck 2>&1 | tail -8; npm test 2>&1 | grep -E \\\"^# (tests|pass|fail)|not ok\\\"\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 11,
+   "Read": 2,
+   "Edit": 19,
+   "Write": 2
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 122,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 6 件のうち 5 件を直し、PR の差分と修正を 1 つのコミット（`9618924`）にまとめました。直さなかった 1 件は、理由を `REVIEW.md` 末尾の「対応結果」に追記しました。`npm run typecheck` は通り、`npm test` は 28 件すべて合格です。\n\n**直したもの**\n- **指摘 1（高）:** `updateTask` の UPDATE に `priority` を追加しました。PATCH で優先度が保存されます。\n- **指摘 2・3:** `src/lib/tasks.ts` に `isTaskPriority`、`TASK_PRIORITIES`、`PRIORITY_LABELS` を置きました。API・画面・検証がこれを使います。ページと API にあった重複定義と `in` 演算子は削除しました。`TaskFilter.priority` は `TaskPriority` 型にしました。\n- **指摘 4:** `register` で `key` と `column` を `/^[a-z_][a-z0-9_]*$/` で検証し、合わなければ例外にします。\n- **指摘 6:** 次のテストを追加しました。\n  - 更新で優先度が変わること\n  - 作成時の不正値と `null` が弾かれること\n  - `constructor` などが弾かれること\n  - ステータスと優先度の併用絞り込み\n  - 移行後の既存行が `medium` になること\n  - 登録の仕組みの検証（`tests/attributes.test.ts`）\n\n**直さなかったもの**\n- **指摘 5（登録の仕組みが過剰・import の副作用に依存）:** PR の説明がこの仕組みを入れると明言しているため、作り直すのは依頼範囲を超えると判断しました。`tasks.ts` が `priority.ts` を import しているので、実際の経路では必ず登録されます。属性を追加する PR で、明示的な登録処理に移すかを判断するのが適切です。\n\n既存テストの `listTasks({ priority: \"unknown\" })` は、型が厳しくなったため `as unknown as \"high\"` のキャストを付けました。防御の動作確認は残しています。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [],
+  "namustack_reads": []
+ }
+}

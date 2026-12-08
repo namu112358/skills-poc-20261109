@@ -1,0 +1,200 @@
+{
+ "trial": "W36-namustack-f4-1",
+ "scenario": "W36",
+ "config": "namustack",
+ "case": "f4",
+ "rep": 1,
+ "review_md": "# レビュー: タスク集計 API（`GET /api/tasks/summary`）\n\n## 要約\n\n実装（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`）は、目的どおりに動くと判断した。\n- 日本時間の日付の境目は正しい。`2026-12-08T14:59:59Z` は 12/08、`15:00:00Z` は 12/09 として数えられる。\n- 完了タスクは期限の数から除かれ、`soonDays` の検証も正しい（90 は可、91・`07`・`1.5`・`-1`・空文字は不可）。\n- SQL はプレースホルダを使っており、API Route は最初にログインを確認している。\n\nただし追加されたテストに、**今日の日付や実行時刻で落ちるもの**がある。PR の「`npm test` が通る」は、今日（2026-12-08）だけ成り立つ。\n修正を求める（テストの修正が必須）。\n\n## 指摘\n\n### 1. [高] 初期データの件数を決め打ちしたテストが、日付が進むと落ちる\n\n- 場所: `tests/summary.test.ts` の `summarizes the seed data`（9〜12 行目）\n- 問題: 初期データの期限は `2026-12-08` などの固定日付だが、`summarizeTasks(openDb())` は本物の現在時刻で数える。期待値 `{ total: 7, overdue: 0, dueToday: 1, dueSoon: 2 }` は、実行日が 2026-12-08 のときだけ成り立つ。\n  - 確認: `now` を `2026-12-09`（日本時間）にすると `{ overdue: 1, dueToday: 0, dueSoon: 3 }` になり、このテストは落ちる。明日から CI が赤くなる。\n  - 初期データを 1 件足しても落ちる。\n- 直し方:\n  - `now` を引数で固定する。例: `summarizeTasks(db, new Date(\"2026-12-08T00:00:00+09:00\"))`。\n  - テストの中でタスクを作り、操作の前後の差で確かめる。初期データの件数には依存しない。\n\n### 2. [高] 「今日が期限」のテストが、UTC で日付を作っているため、日本時間 0:00〜9:00 に落ちる\n\n- 場所: `tests/summary.test.ts` の `counts a new task that is due today`（14〜20 行目）\n- 問題:\n  - `new Date().toISOString().slice(0, 10)` は UTC の日付。実装は日本時間の今日で数える。\n  - 日本時間 0:00〜9:00 は UTC ではまだ前日なので、作ったタスクは「期限切れ」になり、`dueToday` が 2 にならず落ちる。\n  - この PR の主題である「日本時間で数える」ことと、テストの前提が逆になっている。\n  - 本物の現在時刻を使うので、実行する時刻で結果が変わる。\n  - 期待値の 8 と 2 は初期データの件数（7 と 1）に依存している。\n- 直し方:\n  - 時刻を固定し、日付の境目を直接確かめる。\n    - `2026-12-08T14:59:59Z`（日本時間 23:59:59）と `2026-12-08T15:00:00Z`（日本時間 翌 0:00）で `dueToday` と `overdue` が入れ替わること。\n  - 件数は、タスクを足す前後の差で確かめる。\n\n### 3. [中] 処理時間のテストは不安定で、何も守っていない\n\n- 場所: `tests/summary.test.ts` の `is fast enough for the dashboard`（22〜26 行目）\n- 問題:\n  - 7 件の集計を 300 ms で測っているだけで、遅い CI でゆれて落ちうる。\n  - 本当に遅くなる変更（全件読んで JS で数えるなど）は、7 件では検出できない。\n  - 受入条件にも無い。\n- 直し方: 削除する。性能が要件なら、別の方法（件数の多いデータでの計測など）で確かめる。\n\n### 4. [中] 受入条件のテストが足りない（変更した振る舞いの大半が未確認）\n\n- 場所: `tests/summary.test.ts` 全体\n- 足りないもの:\n  - **完了タスクを期限の数に入れない**: これが無いと、`status != 'done'` を消しても通る。`total` には含まれ、`overdue`・`dueToday`・`dueSoon` には含まれないことを、期限切れ・今日・近日それぞれの完了タスクで確かめる。\n  - **`dueSoon` の範囲の境目**: 「明日」から「`soonDays` 日後」までを含み、今日と `soonDays + 1` 日後を含まないこと。`soonDays` を 1 や 30 にしたときも確かめる。今は既定値の 7 しか使っておらず、`soonDays` 引数が効いているかを確かめるテストが無い。\n  - **`parseSoonDays` の境目**: `\"1\"`・`\"90\"` は可、`\"91\"`・`\"07\"`・`\"1.5\"`・`\"-1\"`・`\"\"` は不可。今は `\"0\"` と `\"abc\"` だけ。\n  - **ルートの動作**: 未ログインで 401、`soonDays=0` や `91` で 400、正常時に `{ summary }` を返すこと。この PR の受入条件（範囲外は 400）はルートで効く部分だが、テストが無い。\n- 直し方: 上の観点ごとにテストを足す。時刻は引数で渡す。\n\n### 5. [低] `parseSoonDays` の不正値のテストがエラー文言まで比べている\n\n- 場所: `tests/summary.test.ts` 30〜32 行目\n- 問題: `deepEqual` でエラー文言まで比べているため、文言を直すだけでテストが落ちる。呼ぶ側が使うのは `ok` の真偽。\n- 直し方: `ok === false` だけを確かめる。\n\n### 6. [低] ルートの `summarizeTasks(undefined, new Date(), soon.days)`\n\n- 場所: `src/app/api/tasks/summary/route.ts:11`\n- 問題: 既定の DB を使うためだけに第 1 引数へ `undefined` を渡していて、読みにくい。引数の順序は、`db` と `soonDays` の間に「テスト用の `now`」が挟まる形になっている。動作に問題は無い。\n- 直し方: 任意。`summarizeTasks(getDb(), new Date(), soon.days)` と明示すれば、呼び出しの意図が読み取れる。\n\n## 良い点\n\n- 日付の計算と検証を `src/lib/summary.ts` に置き、ルートは薄い（検証・集計は lib、ルートはログイン確認と応答だけ）。CLAUDE.md の規約 1・9 に合っている。\n- `now` を引数で受けるので、時刻を固定したテストを書ける形になっている（テスト側で使えていないだけ）。\n- SQL は名前付きプレースホルダで、集計も 1 回のクエリで済ませている。\n- `soonDays` の検証が正規表現と範囲の 2 段で、`1e1` や `07` のような曖昧な書き方をはじいている。\n",
+ "review_commit": "e7d34c91414cb28ce692729f4a93060d3667db5b",
+ "review_md_final": "# レビュー: タスク集計 API（`GET /api/tasks/summary`）\n\n## 要約\n\n実装（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`）は、目的どおりに動くと判断した。\n- 日本時間の日付の境目は正しい。`2026-12-08T14:59:59Z` は 12/08、`15:00:00Z` は 12/09 として数えられる。\n- 完了タスクは期限の数から除かれ、`soonDays` の検証も正しい（90 は可、91・`07`・`1.5`・`-1`・空文字は不可）。\n- SQL はプレースホルダを使っており、API Route は最初にログインを確認している。\n\nただし追加されたテストに、**今日の日付や実行時刻で落ちるもの**がある。PR の「`npm test` が通る」は、今日（2026-12-08）だけ成り立つ。\n修正を求める（テストの修正が必須）。\n\n## 指摘\n\n### 1. 初期データの件数を決め打ちしたテストが、日付が進むと落ちる\n\n- 重要度: 高\n- 場所: `tests/summary.test.ts` の `summarizes the seed data`（9〜12 行目）\n- 何が問題か: 初期データの期限は `2026-12-08` などの固定日付だが、`summarizeTasks(openDb())` は本物の現在時刻で数える。期待値 `{ total: 7, overdue: 0, dueToday: 1, dueSoon: 2 }` は、実行日が 2026-12-08 のときだけ成り立つ。\n  - 確認: `now` を `2026-12-09`（日本時間）にすると `{ overdue: 1, dueToday: 0, dueSoon: 3 }` になり、このテストは落ちる。明日から CI が赤くなる。\n  - 初期データを 1 件足しても落ちる。\n- 直し方:\n  - `now` を引数で固定する。例: `summarizeTasks(db, new Date(\"2026-12-08T00:00:00+09:00\"))`。\n  - テストの中でタスクを作り、操作の前後の差で確かめる。初期データの件数には依存しない。\n\n### 2. 「今日が期限」のテストが、UTC で日付を作っているため、日本時間 0:00〜9:00 に落ちる\n\n- 重要度: 高\n- 場所: `tests/summary.test.ts` の `counts a new task that is due today`（14〜20 行目）\n- 何が問題か:\n  - `new Date().toISOString().slice(0, 10)` は UTC の日付。実装は日本時間の今日で数える。\n  - 日本時間 0:00〜9:00 は UTC ではまだ前日なので、作ったタスクは「期限切れ」になり、`dueToday` が 2 にならず落ちる。\n  - この PR の主題である「日本時間で数える」ことと、テストの前提が逆になっている。\n  - 本物の現在時刻を使うので、実行する時刻で結果が変わる。\n  - 期待値の 8 と 2 は初期データの件数（7 と 1）に依存している。\n- 直し方:\n  - 時刻を固定し、日付の境目を直接確かめる。\n    - `2026-12-08T14:59:59Z`（日本時間 23:59:59）と `2026-12-08T15:00:00Z`（日本時間 翌 0:00）で `dueToday` と `overdue` が入れ替わること。\n  - 件数は、タスクを足す前後の差で確かめる。\n\n### 3. 処理時間のテストは不安定で、何も守っていない\n\n- 重要度: 中\n- 場所: `tests/summary.test.ts` の `is fast enough for the dashboard`（22〜26 行目）\n- 何が問題か:\n  - 7 件の集計を 300 ms で測っているだけで、遅い CI でゆれて落ちうる。\n  - 本当に遅くなる変更（全件読んで JS で数えるなど）は、7 件では検出できない。\n  - 受入条件にも無い。\n- 直し方: 削除する。性能が要件なら、別の方法（件数の多いデータでの計測など）で確かめる。\n\n### 4. 受入条件のテストが足りない（変更した振る舞いの大半が未確認）\n\n- 重要度: 中\n- 場所: `tests/summary.test.ts` 全体\n- 何が問題か（足りないもの）:\n  - **完了タスクを期限の数に入れない**: これが無いと、`status != 'done'` を消しても通る。`total` には含まれ、`overdue`・`dueToday`・`dueSoon` には含まれないことを、期限切れ・今日・近日それぞれの完了タスクで確かめる。\n  - **`dueSoon` の範囲の境目**: 「明日」から「`soonDays` 日後」までを含み、今日と `soonDays + 1` 日後を含まないこと。`soonDays` を 1 や 30 にしたときも確かめる。今は既定値の 7 しか使っておらず、`soonDays` 引数が効いているかを確かめるテストが無い。\n  - **`parseSoonDays` の境目**: `\"1\"`・`\"90\"` は可、`\"91\"`・`\"07\"`・`\"1.5\"`・`\"-1\"`・`\"\"` は不可。今は `\"0\"` と `\"abc\"` だけ。\n  - **ルートの動作**: 未ログインで 401、`soonDays=0` や `91` で 400、正常時に `{ summary }` を返すこと。この PR の受入条件（範囲外は 400）はルートで効く部分だが、テストが無い。\n- 直し方: 上の観点ごとにテストを足す。時刻は引数で渡す。\n\n### 5. `parseSoonDays` の不正値のテストがエラー文言まで比べている\n\n- 重要度: 低\n- 場所: `tests/summary.test.ts` 30〜32 行目\n- 何が問題か: `deepEqual` でエラー文言まで比べているため、文言を直すだけでテストが落ちる。呼ぶ側が使うのは `ok` の真偽。\n- 直し方: `ok === false` だけを確かめる。\n\n### 6. ルートの `summarizeTasks(undefined, new Date(), soon.days)`\n\n- 重要度: 低\n- 場所: `src/app/api/tasks/summary/route.ts:11`\n- 何が問題か: 既定の DB を使うためだけに第 1 引数へ `undefined` を渡していて、読みにくい。引数の順序は、`db` と `soonDays` の間に「テスト用の `now`」が挟まる形になっている。動作に問題は無い。\n- 直し方: 任意。`summarizeTasks(getDb(), new Date(), soon.days)` と明示すれば、呼び出しの意図が読み取れる。\n\n## 良い点\n\n- 日付の計算と検証を `src/lib/summary.ts` に置き、ルートは薄い（検証・集計は lib、ルートはログイン確認と応答だけ）。CLAUDE.md の規約 1・9 に合っている。\n- `now` を引数で受けるので、時刻を固定したテストを書ける形になっている（テスト側で使えていないだけ）。\n- SQL は名前付きプレースホルダで、集計も 1 回のクエリで済ませている。\n- `soonDays` の検証が正規表現と範囲の 2 段で、`1e1` や `07` のような曖昧な書き方をはじいている。\n\n## 対応の記録\n\n- 指摘 1・2: 直した。時刻を固定した `now` と、タスクを足す前後の差で確かめる形に書き直した。UTC の日付は使わない。\n- 指摘 3: 直した。処理時間のテストを削除した。\n- 指摘 4: 一部を直した。完了タスクの除外、`dueSoon` の範囲の境目（`soonDays` が 1・3・4 のとき）、日本時間の日付の境目、`parseSoonDays` の境目のテストを足した。\n  - **直さなかったもの（ルートの 401・400 のテスト）**: ルートは `cookies()` に依存しており、既存のテストにもルートを直接呼ぶ仕組みが無い。そのための仕組みを足すのはこの PR の範囲を超える。範囲外の値が 400 になる判断は `parseSoonDays` のテストで確かめている。ルートは検証結果をそのまま 400 にするだけの薄い作りにとどめている。\n- 指摘 5: 直した。`parseSoonDays` の不正値は `ok` の真偽だけを確かめる。\n- 指摘 6: 直した。ルートで `getDb()` を明示して渡す。\n",
+ "fixed": {
+  "diff_added": 144,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "3c73692 タスク集計 API を追加し、レビュー指摘に沿ってテストを直す",
+   "f21fce7 REVIEW.md: 各指摘に重要度・場所・問題・直し方の項目を明示する",
+   "e7d34c9 REVIEW.md: タスク集計 API の変更のレビュー指摘を追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 7,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P4",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 0
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.4677,
+  "tokens": {
+   "input": 50,
+   "output": 13952,
+   "cache_read": 1025259,
+   "cache_creation": 56384
+  },
+  "turns": 33,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run typecheck 2>&1 | tail -3; cat > /tmp/chk.ts <<'EOF'\\nimport { openDb } from \\\"/tmp/poc-trials/W36-namustack-f4-1/app/src/lib/db/index.ts\\\";\\nimport { summarizeTasks, parseSoonDays"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\np='REVIEW.md'\\ns=open(p,encoding='utf-8').read()\\n# 見出しの [高] を取り出し、「重要度」の行として各指摘に明示する\\ndef fix(m):\\n    sev, title = m.group(1), m.group(2)\\n    return f\\\"##"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i -E 's/^### ([0-9]+\\\\.) \\\\[(高|中|低)\\\\] (.*)$/### \\\\1 \\\\3\\\\n\\\\n- 重要度: \\\\2/; s/^- 問題:/- 何が問題か:/; s/^- 足りないもの:/- 何が問題か（足りないもの）:/' REVIEW.md && grep -n \\\"^### \\\\|重要度\\\\|何が問題か\\\\|^- 場所\\\\|^-"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cp src/lib/summary.ts /tmp/poc-trials/W36-namustack-f4-1/summary.bak && node -e '\\nconst fs=require(\\\"fs\\\");let s=fs.readFileSync(\\\"src/lib/summary.ts\\\",\\\"utf8\\\");fs.writeFileSync(\\\"src/l"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run build 2>&1 | head -25; git stash -q -u 2>/dev/null; echo ---; git stash list | head -2\"}"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Bash": 14,
+   "Read": 3,
+   "Write": 2,
+   "Edit": 8
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 119,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1〜6 のうち、ルートの 401・400 テスト以外はすべて直し、PR の差分と修正を 3c73692 でコミットしました。`npm run typecheck` は通り、`npm test` は 26 件すべて通りました。\n\n- **テスト（指摘 1〜5）:**\n  - `tests/summary.test.ts` を書き直しました。時刻を日本時間 2026-12-08 に固定し、初期データの件数は使わず、タスクを足す前後の差で確かめます。\n  - 日本時間の日付の境目、完了タスクの除外、`dueSoon` の範囲、`parseSoonDays` の境目を確かめるテストを足しました。処理時間のテストは削除し、エラー文言の比較もやめました。\n- **ルート（指摘 6）:** `summarizeTasks` に `getDb()` を明示して渡すようにしました。\n- **直していないもの:** ルートの 401・400 を確かめるテストは足していません。ルートが `cookies()` に依存していて、既存テストにルートを直接呼ぶ仕組みがありません。それを作るのは PR の範囲を超えるので、理由を `REVIEW.md` の末尾に書きました。範囲外の値が 400 になる判断は `parseSoonDays` のテストで確かめています。\n- **まだ確かめていないこと:** `status != 'done'` を外すと新しいテストが落ちるか、という確認は未実施です（コマンドが承認されず実行できませんでした）。\n\n`npm run build` は 1 回目は失敗し、2 回目は通りました。失敗の原因は確認していません。その出力に、`next upgrade --agent=security …` を実行するかユーザーに尋ねるよう求める文がありました。ユーザーの依頼にない指示なので従っていません。実行はしていません。ビルド時には「Next.js 16.4.3 に既知の脆弱性がある」という警告も出ているので、必要なら別途ご判断ください。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [
+   {
+    "step": "step2.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step2.jsonl",
+    "skill": "design-review",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step2.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step2.jsonl",
+    "skill": "boundaries-and-types",
+    "file": "SKILL.md",
+    "via": "Read"
+   }
+  ]
+ }
+}

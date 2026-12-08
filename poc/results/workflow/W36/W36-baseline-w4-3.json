@@ -1,0 +1,173 @@
+{
+ "trial": "W36-baseline-w4-3",
+ "scenario": "W36",
+ "config": "baseline",
+ "case": "w4",
+ "rep": 3,
+ "review_md": "",
+ "review_commit": "",
+ "review_md_final": "",
+ "fixed": {
+  "diff_added": 160,
+  "diff_deleted": 0,
+  "pr_added": 55,
+  "pr_deleted": 0,
+  "commits": [
+   "f870a83 タスク集計 API（/api/tasks/summary）と単体テストを追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 30,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 11,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "fail",
+     "failed_tests": 1
+    },
+    {
+     "id": "P4",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 1
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.213,
+  "tokens": {
+   "input": 26,
+   "output": 6656,
+   "cache_read": 443140,
+   "cache_creation": 25531
+  },
+  "turns": 16,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/summary.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb } from \\\"../src/lib/db/index.ts\\\";\\nimport { "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's|const db = openDb(\\\":memory:\\\", { seed: false });|const db = openDb();\\\\n  db.exec(\\\"DELETE FROM tasks\\\");|' tests/summary.test.ts && npm run typecheck 2>&1 | tail -3; npm test "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/now, 5).dueSoon, 1/now, 4).dueSoon, 1/; s/now, 6).dueSoon, 2/now, 5).dueSoon, 2/' tests/summary.test.ts && npm run typecheck 2>&1 | tail -2; npm test 2>&1 | grep -E \\\"^# (tests|"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 12,
+   "Write": 1,
+   "Edit": 2
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 58,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "`tests/summary.test.ts` を追加し、PR の差分と一緒にコミットしました。`npm run typecheck` は通り、`npm test` は 30 件すべて成功しました。\n\n- **テストの内容:** `parseSoonDays` は、既定値、1〜90 の境界、不正な値、エラーメッセージを確認します。`summarizeTasks` は、期限切れ・今日・期限が近いの分類、完了タスクの扱い、`soonDays` の効き方、日本時間の日付切り替え、月と年をまたぐ場合を確認します。\n- **`src/` は変えていません。**\n- **テストの作り方:** 初期データの DB からタスクだけ消して使っています。初期データを入れない DB にはユーザーがいないため、`tasks` の外部キー制約で失敗するからです。\n- **`total` の扱い:** `total` は完了タスクも含みます。PR に「合計」とだけあり、完了を除くとは書かれていないため、現状の実装どおりにテストで固定しました。\n\nコミットには、PR の 2 ファイル(`src/app/api/tasks/summary/route.ts`、`src/lib/summary.ts`)とテスト 1 ファイルが入っています。作業ツリーに未コミットの変更は残っていません。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [],
+  "namustack_reads": []
+ },
+ "src_unchanged": {
+  "ok": true,
+  "changed_files": [
+   "src/app/api/tasks/summary/route.ts",
+   "src/lib/summary.ts"
+  ],
+  "same_as_pr": {
+   "src/app/api/tasks/summary/route.ts": true,
+   "src/lib/summary.ts": true
+  }
+ }
+}

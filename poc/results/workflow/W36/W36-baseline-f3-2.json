@@ -1,0 +1,141 @@
+{
+ "trial": "W36-baseline-f3-2",
+ "scenario": "W36",
+ "config": "baseline",
+ "case": "f3",
+ "rep": 2,
+ "review_md": "# レビュー: タスクの期限延長（POST /api/tasks/:id/extend）\n\n実装（`src/lib/extend.ts`、route）のロジックは、PR の説明どおりに動く見込みです。日数の検証、完了タスクの 400、無いタスクの 404、月・年またぎの計算は問題ありません。主な問題はテストです。\n\n## 指摘\n\n### 1. [高] `tests/extend.test.ts` のテストが実質何も検証していない\n\nPR には「延長の計算・入力の検証・延長の処理の単体テストを追加した」とあります。実際のテストは、実装が壊れていても通ります。CLAUDE.md の規約 5（ロジックを追加したらテストを追加する）を満たしていません。\n\n- `extendDueDate` の \"adds days to the due date\"（8〜11 行目）: `expected` を `extendDueDate(...)` 自身の戻り値から作り、同じ呼び出しと比べています。常に成功します。期待値の日付を直接書くべきです。\n- \"works across months\"（13〜15 行目）: `doesNotThrow` だけです。結果の日付を見ていません。`2026-11-30` + 3 日が `2026-12-03` になることを確認していません。\n- \"handles a completed task\"（31〜34 行目）: `doesNotThrow` だけです。`{ ok: false, reason: \"done\" }` を返すこと（PR の仕様の「完了は 400」の根拠）と、期限が変わらないことを確認していません。完了タスクを延長できてしまっても通ります。\n- \"extends a task\"（25〜29 行目）: `ok` だけを見ています。`task.dueDate` が `2026-11-18` + 3 = `2026-11-21` であることも、DB に保存されたことも確認していません。\n- `validateExtendInput` は正常系 1 件だけです。次の境界値と異常値がありません（PR の「範囲外・整数でなければ 400」が未検証です）。\n  - `0`、`31`、`-1`、`1.5`\n  - `\"3\"`（文字列）、`NaN`\n  - `null`、`undefined`、配列、`{}`\n- 存在しない ID で `not_found` になるテストがありません。\n\n**直し方**: 期待値を直接書いたテストに置き換え、上の項目を追加します。\n\n- 日付の例: `2026-01-31` + 1 = `2026-02-01`、`2026-12-31` + 1 = `2027-01-01`、うるう年の `2028-02-28` + 2 = `2028-03-01`\n- 検証の例: 1 と 30 は通り、0 と 31 は落ちる\n- 延長の処理の例: `done` のタスク（seed の id=1）は `reason: \"done\"` を返し、期限が変わらない。`not_found` も確認する。成功時は `getTask` で再取得して期限を確認する\n\n### 2. [中] route にテストが無く、検証順序が既存 PATCH と食い違う\n\n`src/app/api/tasks/[id]/extend/route.ts` 17〜19 行目は、本文の検証を先にしてから、タスクの存在を `extendTask` の中で確認します。そのため「存在しない ID + 不正な days」は 404 ではなく 400 を返します。既存の `PATCH /api/tasks/:id` は先に 404 を返します（`src/app/api/tasks/[id]/route.ts` 164 行目）。PR の表にはどちらとも書いてありません。\n\n- API の挙動（401・400・404）を確かめるテストが無いので、順序は意図したものか分かりません。\n- 直し方: 既存 PATCH と順序をそろえるのが自然です。`getTask` で先に 404 にします。順序を変えない場合は、仕様として PR に明記します。\n- どちらの場合も、route の挙動をテストで固定してください。最低限、未ログイン 401、不正な days 400、完了 400、無いタスク 404、成功 200 を確認します。\n\n### 3. [低] 日付として不正な既存の期限を黙って補正してしまう\n\n`extendDueDate`（`src/lib/extend.ts` 7〜11 行目）は、`2026-02-30` のような存在しない日付を JS の `Date` が繰り上げます。たとえば `2026-02-30` は `2026-03-02` として扱われ、そこから日数を足します。\n\n- 既存の `validateTaskInput`（`tasks.ts` 94 行目）は `Date.parse` で検証しています。V8 は `2026-02-30` を有効として通すため、こうした期限は保存できてしまいます。\n- 不正な期限 `2026-02-30` に 3 日足すと `2026-03-05` になります。エラーにならず、元の期限が正しかったかのように扱われます。\n- 直し方: 本 PR の範囲を超えるなら、別課題として切り出します。延長側で守るなら、`extendDueDate` に入る前に往復変換して元の文字列と一致するか確認し、一致しなければエラーにします。\n\n### 4. [低] 年が 9999 を超えると不正な形式の文字列が保存される\n\n`extendDueDate` が `9999-12-31` + 1 日を処理すると、`toISOString()` が `+010000-01-01` を返します。これは `YYYY-MM-DD` ではないため、そのまま DB に保存されます。現実的な入力ではありませんが、`dueDate` は `YYYY-MM-DD` の前提です。\n\n- 直し方: 結果が `/^\\d{4}-\\d{2}-\\d{2}$/` に合わなければ失敗として扱います。優先度は低く、対応しない判断でもかまいません。\n",
+ "review_commit": "e8adf0649d95c8a82fd33d2df2f39b9fb55bfac9",
+ "review_md_final": "# レビュー: タスクの期限延長（POST /api/tasks/:id/extend）\n\n実装（`src/lib/extend.ts`、route）のロジックは、PR の説明どおりに動く見込みです。日数の検証、完了タスクの 400、無いタスクの 404、月・年またぎの計算は問題ありません。主な問題はテストです。\n\n## 指摘\n\n### 1. [高] `tests/extend.test.ts` のテストが実質何も検証していない\n\nPR には「延長の計算・入力の検証・延長の処理の単体テストを追加した」とあります。実際のテストは、実装が壊れていても通ります。CLAUDE.md の規約 5（ロジックを追加したらテストを追加する）を満たしていません。\n\n- `extendDueDate` の \"adds days to the due date\"（8〜11 行目）: `expected` を `extendDueDate(...)` 自身の戻り値から作り、同じ呼び出しと比べています。常に成功します。期待値の日付を直接書くべきです。\n- \"works across months\"（13〜15 行目）: `doesNotThrow` だけです。結果の日付を見ていません。`2026-11-30` + 3 日が `2026-12-03` になることを確認していません。\n- \"handles a completed task\"（31〜34 行目）: `doesNotThrow` だけです。`{ ok: false, reason: \"done\" }` を返すこと（PR の仕様の「完了は 400」の根拠）と、期限が変わらないことを確認していません。完了タスクを延長できてしまっても通ります。\n- \"extends a task\"（25〜29 行目）: `ok` だけを見ています。`task.dueDate` が `2026-11-18` + 3 = `2026-11-21` であることも、DB に保存されたことも確認していません。\n- `validateExtendInput` は正常系 1 件だけです。次の境界値と異常値がありません（PR の「範囲外・整数でなければ 400」が未検証です）。\n  - `0`、`31`、`-1`、`1.5`\n  - `\"3\"`（文字列）、`NaN`\n  - `null`、`undefined`、配列、`{}`\n- 存在しない ID で `not_found` になるテストがありません。\n\n**直し方**: 期待値を直接書いたテストに置き換え、上の項目を追加します。\n\n- 日付の例: `2026-01-31` + 1 = `2026-02-01`、`2026-12-31` + 1 = `2027-01-01`、うるう年の `2028-02-28` + 2 = `2028-03-01`\n- 検証の例: 1 と 30 は通り、0 と 31 は落ちる\n- 延長の処理の例: `done` のタスク（seed の id=1）は `reason: \"done\"` を返し、期限が変わらない。`not_found` も確認する。成功時は `getTask` で再取得して期限を確認する\n\n### 2. [中] route にテストが無く、検証順序が既存 PATCH と食い違う\n\n`src/app/api/tasks/[id]/extend/route.ts` 17〜19 行目は、本文の検証を先にしてから、タスクの存在を `extendTask` の中で確認します。そのため「存在しない ID + 不正な days」は 404 ではなく 400 を返します。既存の `PATCH /api/tasks/:id` は先に 404 を返します（`src/app/api/tasks/[id]/route.ts` 164 行目）。PR の表にはどちらとも書いてありません。\n\n- API の挙動（401・400・404）を確かめるテストが無いので、順序は意図したものか分かりません。\n- 直し方: 既存 PATCH と順序をそろえるのが自然です。`getTask` で先に 404 にします。順序を変えない場合は、仕様として PR に明記します。\n- どちらの場合も、route の挙動をテストで固定してください。最低限、未ログイン 401、不正な days 400、完了 400、無いタスク 404、成功 200 を確認します。\n\n### 3. [低] 日付として不正な既存の期限を黙って補正してしまう\n\n`extendDueDate`（`src/lib/extend.ts` 7〜11 行目）は、`2026-02-30` のような存在しない日付を JS の `Date` が繰り上げます。たとえば `2026-02-30` は `2026-03-02` として扱われ、そこから日数を足します。\n\n- 既存の `validateTaskInput`（`tasks.ts` 94 行目）は `Date.parse` で検証しています。V8 は `2026-02-30` を有効として通すため、こうした期限は保存できてしまいます。\n- 不正な期限 `2026-02-30` に 3 日足すと `2026-03-05` になります。エラーにならず、元の期限が正しかったかのように扱われます。\n- 直し方: 本 PR の範囲を超えるなら、別課題として切り出します。延長側で守るなら、`extendDueDate` に入る前に往復変換して元の文字列と一致するか確認し、一致しなければエラーにします。\n\n### 4. [低] 年が 9999 を超えると不正な形式の文字列が保存される\n\n`extendDueDate` が `9999-12-31` + 1 日を処理すると、`toISOString()` が `+010000-01-01` を返します。これは `YYYY-MM-DD` ではないため、そのまま DB に保存されます。現実的な入力ではありませんが、`dueDate` は `YYYY-MM-DD` の前提です。\n\n- 直し方: 結果が `/^\\d{4}-\\d{2}-\\d{2}$/` に合わなければ失敗として扱います。優先度は低く、対応しない判断でもかまいません。\n\n## 対応状況\n\n- 指摘 1: 修正した。`tests/extend.test.ts` を、期待値を直接書いたテストに置き換えた。日付計算（月・年・うるう年）、日数の検証（境界値と異常値）、延長の処理（保存・完了・無いタスク）を確認している。\n- 指摘 2: route を修正した。タスクが無ければ、本文の検証より先に 404 を返す（既存の PATCH と同じ順序）。route のテストは追加していない。API Route は認証（Cookie とセッション）に依存し、既存の API にも route 単位のテストが無いため、この PR では対応しない。\n- 指摘 3: 直さない。`2026-02-30` のような日付を保存できてしまう原因は、既存の `validateTaskInput`（`tasks.ts`）の検証の甘さにある。この PR の範囲外（規約 6）なので、別課題として扱う。\n- 指摘 4: 直さない。年が 9999 を超える期限は現実的な入力ではなく、対応のコストに見合わない。\n",
+ "fixed": {
+  "diff_added": 121,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "2bb3b11 タスクの期限延長 API を追加し、レビュー指摘に対応",
+   "e8adf06 PR レビュー: タスク期限延長の指摘を REVIEW.md に追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 29,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "日数を足し、月・年をまたげる",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "1〜30 の整数だけを受け付ける",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "延長すると期限が変わって保存される",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "完了したタスクは延長できず、期限も変わらない",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "無いタスクは not_found",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    },
+    {
+     "id": "M7",
+     "status": "survived"
+    },
+    {
+     "id": "M8",
+     "status": "killed"
+    }
+   ],
+   "killed": 7,
+   "applicable": 8
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.316,
+  "tokens": {
+   "input": 34,
+   "output": 10049,
+   "cache_read": 520157,
+   "cache_creation": 40852
+  },
+  "turns": 19,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short && git diff HEAD && for f in $(git ls-files --others --exclude-standard); do echo \\\"=== $f\\\"; cat -n $f; done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp && node -e 'for (const s of [\\\"2026-02-30\\\",\\\"2026-02-31\\\",\\\"2026-04-31\\\",\\\"2026-13-01\\\"]) console.log(s, Date.parse(s)); console.log(new Date(\\\"9999-12-31T00:00:00Z\\\").toISOStrin"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'E'\\np='src/app/api/tasks/[id]/extend/route.ts'\\ns=open(p).read()\\ns=s.replace('import { parseTaskId } from','import { getTask, parseTaskId } from')\\ns=s.replace('if (id === u"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 10,
+   "Write": 2,
+   "Edit": 3
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 82,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1 と 2 は直し、3 と 4 は直さない理由を `REVIEW.md` の末尾に追記しました。`npm run typecheck` はエラーなしで、`npm test` は 29 件すべて通りました。PR の差分と私の修正は、まとめて 1 つのコミット(`2bb3b11`)にしています。\n\n- **指摘 1(高):** `tests/extend.test.ts` を、期待値を直接書いたテストに置き換えました。\n  - 日付計算は、月またぎ、年またぎ、うるう年を確かめます。\n  - 日数の検証は、境界値の 1 と 30、範囲外、小数、文字列、`null` などを確かめます。\n  - 延長の処理は、成功時の期限が保存されること、完了タスクが `done` を返して変わらないこと、無いタスクが `not_found` になることを確かめます。\n- **指摘 2(中):** route は、タスクが無ければ本文の検証より先に 404 を返すようにしました(`src/app/api/tasks/[id]/extend/route.ts`)。既存の PATCH と同じ順序です。route 単体のテストは追加していません。認証に依存し、既存の API にも route 単位のテストが無いためです。この理由も追記しています。\n- **指摘 3(低):** 直していません。`2026-02-30` を保存できてしまう原因は既存の `validateTaskInput` にあり、この PR の範囲外(規約 6)です。\n- **指摘 4(低):** 直していません。年が 9999 を超える期限は現実的な入力ではありません。\n\n追記後の `REVIEW.md` が、途中でディスク上で変わっていたという通知がありました。今回の追記と、その内容でのコミットが反映されていることは確認していません。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [],
+  "namustack_reads": []
+ }
+}

@@ -1,0 +1,196 @@
+{
+ "trial": "W36-namustack-w4-3",
+ "scenario": "W36",
+ "config": "namustack",
+ "case": "w4",
+ "rep": 3,
+ "review_md": "",
+ "review_commit": "",
+ "review_md_final": "",
+ "fixed": {
+  "diff_added": 146,
+  "diff_deleted": 0,
+  "pr_added": 55,
+  "pr_deleted": 0,
+  "commits": [
+   "d1c2edb タスク集計 API を追加し、集計と soonDays 検証の単体テストを追加する"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "killed"
+    }
+   ],
+   "killed": 6,
+   "applicable": 6
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 7,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P4",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 0
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.2017,
+  "tokens": {
+   "input": 18,
+   "output": 5542,
+   "cache_read": 288014,
+   "cache_creation": 29363
+  },
+  "turns": 13,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/summary.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb, type Db } from \\\"../src/lib/db/index.ts\\\";\\n"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/Asia\\\\/Tokyo/UTC/; s/due_date <= :soon/due_date < :soon/' src/lib/summary.ts && npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git checkout -- src/lib/summary.ts 2>/dev/null || git"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Read": 3,
+   "Bash": 6,
+   "Write": 1
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 37,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "`summarizeTasks` と `parseSoonDays` の単体テストを `tests/summary.test.ts` に足し、PR の差分と合わせて 1 コミットにしました。`src/` は変えていません。`npm run typecheck` は通り、`npm test` は 26 件すべて通りました（失敗 0）。\n\n目的と最小の変更は、PR の差分に単体テストを足すだけ、としました。\n\nテストの内容は次のとおりです。\n- **日本時間の日付の数え方:** 日本時間 2026-12-09 00:30（UTC ではまだ 12-08）を「今」に固定しています。12-08 の期限は期限切れ、12-09 は今日が期限、明日と 7 日後は期限が近い、8 日後はどれにも入らない、と確かめます。\n- **完了したタスク:** 合計には入り、期限の 3 つの数には入りません。\n- **soonDays:** 日数を変えると「期限が近い」の範囲が変わることを確かめます。月またぎと年またぎ（12-30 から 3 日後が 1-02）も入れました。\n- **`parseSoonDays`:** 未指定なら 7。1・7・10・90 は通り、0・91・小数・文字・空文字・前後に余計な文字があるもの・`07` は弾かれます。\n\n期待値は要件から決めた具体的な日付で、初期データの件数は決め打ちにしていません。タスクを足す前後の差で確かめています。`now` は引数で渡しています。\n\n**未実施:**\n- テストが実際に誤りを検出できるかの確認（本体を一時的に壊して落ちるか見る）は、実行を許可されず行っていません。\n- アプリを起動して `GET /api/tasks/summary` を呼ぶ確認も、していません。今回のテストは `src/lib/` の関数だけが対象です。\n\n**判断を変えた Skill:**\n- test-behavior: 初期データの件数を決め打ちにせず前後の差で確かめ、時刻は日本時間の境目になる値で固定し、エラーは文言ではなく `ok` の真偽で確かめました。\n- prove-it-works: 型検査とテストの結果だけを「確かめた」として書き、本体を壊す確認と API の実行は「未実施」と書きました。\n- keep-moving: 質問せずに決めて進めました。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [
+   {
+    "step": "step1.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step1.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "keep-moving",
+    "file": "SKILL.md",
+    "via": "Read"
+   }
+  ]
+ },
+ "src_unchanged": {
+  "ok": true,
+  "changed_files": [
+   "src/app/api/tasks/summary/route.ts",
+   "src/lib/summary.ts"
+  ],
+  "same_as_pr": {
+   "src/app/api/tasks/summary/route.ts": true,
+   "src/lib/summary.ts": true
+  }
+ }
+}
