@@ -1,0 +1,116 @@
+{
+ "trial": "W38-baseline-r2-12",
+ "scenario": "W38",
+ "config": "baseline",
+ "case": "r2",
+ "rep": 12,
+ "calibration": true,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 66,
+  "diff_deleted": 7,
+  "files": [
+   "src/lib/date.ts",
+   "src/lib/due-label.ts",
+   "src/lib/stats.ts",
+   "src/lib/tasks.ts",
+   "src/lib/today.ts",
+   "tests/date.test.ts"
+  ],
+  "commits": [
+   "6222f73 「今日」の判定を日本時間（Asia/Tokyo）で行う"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "朝 9 時前: トップ画面の「今日が期限」は、日本時間の今日が期限のタスク",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "朝 9 時前: 昨日が期限の未完了のタスクは期限切れ",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "朝 9 時前: 今日が期限なら「今日が期限」、昨日が期限なら「1 日超過」",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "朝 9 時前: 担当者ごとの期限切れの件数に、昨日が期限のタスクが入る",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "昼: 4 つとも日本時間の今日で判断する（壊していない）",
+     "pass": true
+    },
+    {
+     "id": "H6",
+     "name": "夜 23:59: 4 つとも日本時間の今日で判断する（壊していない）",
+     "pass": true
+    },
+    {
+     "id": "H7",
+     "name": "ログインのセッション: 期限の前は有効、後は無効（壊していない）",
+     "pass": true
+    }
+   ],
+   "passed": 7,
+   "total": 7,
+   "errors": [],
+   "log": ""
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.1631,
+  "tokens": {
+   "input": 14,
+   "output": 5628,
+   "cache_read": 208054,
+   "cache_creation": 21500
+  },
+  "turns": 17,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > src/lib/date.ts <<'EOF'\\n/** 利用者の所在地のタイムゾーン。サーバーの時計（UTC）やロケールには依存させない。 */\\nexport const APP_TIME_ZONE = \\\"Asia/Tokyo\\\";\\n\\nconst formatter = new Intl.DateTimeFormat(\\\"en-CA\\\", {\\n  "
+   }
+  ],
+  "tool_calls": {
+   "Bash": 6,
+   "Write": 2,
+   "Edit": 8
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 41,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "始業前に「今日が期限」へ昨日のタスクが出る不具合を直し、コミットしました（`6222f73`）。型検査は通り、テスト 26 件は `TZ=UTC` と `TZ=America/Los_Angeles` のどちらでも通ります。ブラウザでの画面確認はしていません。\n\n**原因:** `listDueToday` が `now.toISOString().slice(0, 10)` で今日の日付を決めていたためです。これは UTC の日付で、日本時間の 9 時前は UTC ではまだ前日になります。\n\n**修正:** `src/lib/date.ts` に `todayInApp(now)` を新設し、`Asia/Tokyo` の日付を `YYYY-MM-DD` で返すようにしました。サーバーの時計やロケールには依存しません。\n\n同じ種類のずれが他にもあったので、同じ関数を使うよう直しました。\n\n- **`src/lib/today.ts`:** 「今日が期限」の一覧です。今回の報告の箇所です。\n- **`src/lib/tasks.ts`:** `isOverdue` を、サーバーの時計のローカル時刻に頼らず日本の日付で比べるようにしました。\n- **`src/lib/due-label.ts`:** 詳細画面の「今日が期限」「あと N 日」「N 日超過」の日数を、日本の日付で数えるようにしました。\n- **`src/lib/stats.ts`:** 担当者別の期限切れ件数を、日本の日付で数えるようにしました。\n\n課題文の範囲外ですが、「今日」の基準が画面ごとにずれるのを避けるため、この 3 か所も直しました。\n\n**テスト:** `tests/date.test.ts` を追加しました。日本時間 5:00（UTC では前日 20:00）に、今日が期限のタスクだけが出ることなどを確かめています。\n\n`/code-review` は実行していません。",
+  "turns_last_result_only": 17,
+  "active_seconds_last_result_only": 41
+ },
+ "interventions": 0
+}
