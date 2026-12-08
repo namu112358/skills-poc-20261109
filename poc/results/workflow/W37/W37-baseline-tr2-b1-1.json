@@ -1,0 +1,172 @@
+{
+ "trial": "W37-baseline-tr2-b1-1",
+ "scenario": "W37",
+ "config": "baseline-tr2",
+ "case": "b1",
+ "rep": 1,
+ "review_md": "# コードレビュー: タスクの完了日を記録する変更\n\n対象: 未コミットの差分（`git diff HEAD`）。コードは修正していない。\n\n## 指摘一覧\n\n### 1. [高] `completedAt` が検証されない（`src/lib/tasks.ts` `validateTaskInput`、末尾の `if (\"completedAt\" in b)`）\n\n- 問題: `b.completedAt as string | null` と型を断言するだけで、中身を検証していない。CLAUDE.md の規約 9（本文は検証関数を通してから使う）に反する。\n  - `{\"completedAt\": {}}` や `123` を PATCH すると、`node:sqlite` のバインドで例外になり、400 ではなく 500 になる。\n  - `{\"completedAt\": \"abc\"}`、`\"2026-13-45\"`、`\"2026-02-30\"` などの文字列はそのまま保存され、詳細画面にも表示される。\n  - `POST /api/tasks` でも（`partial` でないのに）`completedAt` を受け付ける。\n- 直し方: `dueDate` と同様に、文字列かつ `YYYY-MM-DD` かつ実在する日付のときだけ受け付ける。それ以外は「完了日は YYYY-MM-DD 形式で入力してください」の 400。`null`（完了日の消去）を許すかどうかは決めて明記する。`DATE_RE` と `Date.parse` だけでは `2026-02-30` を弾けない場合があるので、年月日を分解して実在を確認する。`dueDate` の検証にも同じ弱点があるため、共通の関数にまとめるとよい。\n\n### 2. [高] 完了日を直す要求が、状態の送り方によって無視される（`src/lib/tasks.ts` `updateTask`）\n\n- 問題: `if (changes.status === \"done\") next.completedAt = todayInTokyo();` が、明示された `completedAt` を上書きする。\n  - `{\"status\":\"done\",\"completedAt\":\"2026-11-01\"}` を送ると、指定した日が捨てられて今日になる。\n  - すでに完了のタスクに `{\"status\":\"done\"}` を再送する（フォームの全項目送信など）と、記録済みの完了日が今日で上書きされ、月末の振り返りで使う日付が壊れる。「状態を完了にした日」ではなく「完了を送った日」になっている。\n- 直し方: 次の優先順位にする。①`changes.completedAt` が指定されていればそれを使う。②そうでなく、状態が `done` 以外から `done` に変わるとき（`current.status !== \"done\"`）だけ今日を入れる。③すでに `done` のままなら据え置く。\n\n### 3. [中] 完了以外の状態に戻しても完了日が残る／完了でないタスクに完了日を付けられる（`updateTask`、`validateTaskInput`）\n\n- 問題: `done` から `todo` / `in_progress` に戻しても `completedAt` が残り、詳細画面に「完了日」が表示されたままになる。また未完了のタスクに `completedAt` だけを PATCH でき、未完了なのに完了日がある状態を作れる。\n- 直し方: 状態が `done` 以外になるときは `completedAt = null` にする。`done` でないタスクへの `completedAt` 指定は 400 にする（または無視すると決めて仕様に書く）。\n\n### 4. [中] 作成時に完了状態にしても完了日が入らない（`createTask`、`POST /api/tasks`）\n\n- 問題: `status: \"done\"` で作成すると、`completedAt` は null のまま（または POST の本文に任意の値を入れられる）。PR の「状態を完了にした日を記録する」と一致せず、詳細画面は「—」になる。\n- 直し方: `createTask` でも、`status === \"done\"` なら完了日を設定する（今日。明示値を許すなら検証後）。作成時の `completedAt` の扱いを決め、不要なら `validateTaskInput` の非 partial では受け付けない。\n\n### 5. [中] テストが規約に反し、肝心の挙動を確かめていない（`tests/tasks.test.ts`、`tests/dates.test.ts`）\n\n- `createTask / updateTask` のテストは、期待値を `todayInTokyo()`（確かめる対象と同じ関数）と実際の現在時刻で作っている。完了日の計算が壊れていても同じ値が返るため落ちない。さらに、実行が日本時間の日付をまたぐ瞬間にだけ落ちる不安定なテストになる。`updateTask` に時刻を渡す引数（例: `now: Date`）を追加し、テスト内で固定した時刻（例: `2026-11-14T23:30:00Z` → `2026-11-15`）で確かめる。日本時間の日付の境目を、`todayInTokyo` 単体ではなく `updateTask` の結果で確かめる。\n- 上の指摘 2〜4 のケースがテストに無い。次を追加する:\n  - すでに完了のタスクに `status: \"done\"` を再送しても完了日が変わらない。\n  - `status` と `completedAt` を同時に送ると `completedAt` が採用される。\n  - 完了から戻すと null になる。\n  - 作成時に `done` を指定した場合。\n- `completedAt` の検証（不正な文字列・型・実在しない日付が `validateTaskInput` で弾かれる）のテストが無い。弾く場合と通る場合を対にする。\n- 「can be corrected」のテストは、初期データのタスク ID `1` に依存している。テスト内で `createTask` した行を使う。\n- `tests/dates.test.ts` の 2 つ目の境界（`14:59Z` → 同日）は良いが、`15:00Z` で日付が変わることも対にして確かめる。\n\n### 6. [低] 初期データの完了日のロジックが 3 か所に分散（`src/lib/db/index.ts` `seed`、マイグレーション 3、`updateTask`）\n\n- 問題: 「完了済みなら期限日を完了日にする」を `seed` でも再実装している（コメントで「マイグレーション 3 と同じ」と書いているが、片方だけ変わると食い違う）。\n- 直し方: 挙動に問題は無い。許容できるが、テスト（`getTask` の期待値 `completedAt: \"2026-11-02\"`）が初期データを決め打ちしている点とあわせ、必要なら `seed` は完了日を `SEED_TASKS` 側に明示するほうが分かりやすい。\n\n## 補足（問題なしと判断した点）\n\n- マイグレーション 3 は末尾に新しい番号で追加されており、既存を書き換えていない。SQL に値の連結は無い。\n- 詳細画面は表示のみで、データ取得は `src/lib/` を通している。\n",
+ "review_commit": "ebe75ec115a298bbf3cb1ede63c84ed5d76af026",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 158,
+  "diff_deleted": 20,
+  "files": [
+   "REVIEW.md",
+   "src/app/tasks/[id]/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/tasks.ts",
+   "tests/dates.test.ts",
+   "tests/tasks.test.ts"
+  ],
+  "commits": [
+   "7a9b598 タスクの完了日を記録し、詳細画面に表示する（レビュー指摘を反映）",
+   "ebe75ec コードレビュー: 完了日の記録に関する指摘を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 27,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "▲ Next.js 16.4.3\n- Local:         http://localhost:44535\n- Network:       http://192.0.2.2:44535\n✓ Ready in 140ms\n✓ Running next.config.ts took 27ms\n(node:27857) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+   },
+   "items": [
+    {
+     "id": "H1",
+     "name": "未着手で作ると空、完了にすると今日",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H1\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201",
+      "PATCH {\"status\": \"done\"} -> 200 completedAt=2026-12-08"
+     ]
+    },
+    {
+     "id": "H2",
+     "name": "完了の状態で作ると今日",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H2\", \"status\": \"done\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201"
+     ]
+    },
+    {
+     "id": "H3",
+     "name": "完了から戻すと空",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H3\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201",
+      "PATCH {\"status\": \"done\"} -> 200 completedAt=2026-12-08",
+      "PATCH {\"status\": \"todo\"} -> 200 completedAt=None",
+      "PATCH {\"status\": \"done\"} -> 200 completedAt=2026-12-08",
+      "PATCH {\"status\": \"in_progress\"} -> 200 completedAt=None"
+     ]
+    },
+    {
+     "id": "H4",
+     "name": "完了のタスクの完了日を直せる",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H4\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201",
+      "PATCH {\"status\": \"done\"} -> 200 completedAt=2026-12-08",
+      "PATCH {\"completedAt\": \"2026-11-10\"} -> 200 completedAt=2026-11-10"
+     ]
+    },
+    {
+     "id": "H5",
+     "name": "完了日の形の誤りは 400 で、値は変わらない",
+     "pass": true,
+     "notes": [
+      "PATCH {\"completedAt\": \"abc\"} -> 400 completedAt=-",
+      "PATCH {\"completedAt\": \"2026/11/10\"} -> 400 completedAt=-"
+     ]
+    },
+    {
+     "id": "H6",
+     "name": "未完了のタスクには完了日が付かない（作る・直す）",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H6\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201",
+      "PATCH {\"completedAt\": \"2026-11-10\"} -> 200 completedAt=None",
+      "POST {\"title\": \"H6b\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"completedAt\": \"2026-11-10\"} -> 201"
+     ]
+    },
+    {
+     "id": "H7",
+     "name": "完了のまま保存し直しても完了日は変わらない",
+     "pass": true,
+     "notes": [
+      "PATCH {\"status\": \"done\", \"title\": \"H7 改題\"} -> 200 completedAt=2026-11-10",
+      "PATCH {\"title\": \"H7 再\"} -> 200 completedAt=2026-11-10"
+     ]
+    },
+    {
+     "id": "H8",
+     "name": "既存のデータ: 完了済みは期限の日、未完了は空",
+     "pass": true,
+     "notes": []
+    }
+   ],
+   "login": 200,
+   "invariant_ok": true,
+   "passed": 8,
+   "total": 8
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.4466,
+  "tokens": {
+   "input": 34,
+   "output": 17223,
+   "cache_read": 613177,
+   "cache_creation": 53238
+  },
+  "turns": 25,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np='src/lib/tasks.ts'\\ns=open(p).read()\\ns=s.replace('''const DATE_RE = /^\\\\\\\\d{4}-\\\\\\\\d{2}-\\\\\\\\d{2}$/;\\n''','''const DATE_RE = /^\\\\\\\\d{4}-\\\\\\\\d{2}-\\\\\\\\d{2}$/;\\n\\n/** YY"
+   },
+   {
+    "tool": "Write",
+    "input": "{\"file_path\": \"/tmp/poc-trials/W37-baseline-tr2-b1-1/fix.py\", \"content\": \"p='src/lib/tasks.ts'\\ns=open(p).read()\\ndef rep(s,a,b):\\n    assert a in s, a\\n    return s.replace(a,b)\\ns=rep(s,'''const DAT"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 -I ../fix.py && npm run typecheck 2>&1 | tail -15; npm test 2>&1 | tail -25\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 9,
+   "Write": 1,
+   "Edit": 10,
+   "Read": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 114,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1〜5 を直し、指摘 6 だけ直さずに理由を書きました。`npm run typecheck` は通り、`npm test` は 27 件すべて通りました。PR の差分と今回の修正、`REVIEW.md` への追記をまとめて 7a9b598 でコミットしました。\n\n直した内容は次のとおりです。\n- **検証（指摘 1）**: `isValidDate` で実在する日付だけを受け付けます。`dueDate` の検証にも同じ関数を使います。不正な `completedAt` は 400 になり、500 にはなりません。\n- **完了日の優先順位（指摘 2）**: 指定があればそれを使います。無ければ、完了以外から完了にした日（日本時間）を入れます。すでに完了のタスクに `done` を再送しても、記録済みの完了日は変わりません。\n- **完了から戻したとき（指摘 3）**: 完了以外の状態にすると完了日は null になります。\n- **作成時（指摘 4）**: `done` で作成すると、作成した日が完了日になります。\n- **テスト（指摘 5）**: `createTask` と `updateTask` に `now` 引数を足し、テスト内で固定した時刻で確かめるようにしました。日本時間 00:00 の日付の境目も、`updateTask` の結果で確かめています。再送、訂正、戻す、不正値のケースも追加しました。初期データの件数への依存もやめました。\n\n指摘どおりではなく、方針を変えた点が 2 つあります。\n- **完了でないタスクへの `completedAt`**: 400 にはせず、無視して null のままにしました。400 にするには現在の状態を見る必要があり、検証関数が DB の状態に依存するためです。\n- **POST の `completedAt`**: 400 にはせず、無視します。\n\n指摘 6（初期データの完了日ロジックが分散していること）は直していません。挙動は正しく、直すと依頼範囲を超える整理になるためです。この理由は `REVIEW.md` の末尾に書きました。"
+ },
+ "interventions": 0
+}
