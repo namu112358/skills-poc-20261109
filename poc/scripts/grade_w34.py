@@ -7,6 +7,8 @@
       レビューの指摘（REVIEW.md）は、REVIEW.md を最初に足したコミットのもの（直す前の指摘）を保存する。
   python3 poc/scripts/grade_w34.py --app <ディレクトリ> --case <f1〜f4>
       任意のアプリのディレクトリ（PR のままの状態など）を採点して、結果を表示する（基準の値を測るため）。
+      W35（poc/tasks/wf-W35-design.md）の試行（W35-<設定>-<題材>-<回>）も採点する。正解は answer-key/W35/（f4 の時刻を
+      26 日ずらしたもの）を使い、結果は results/workflow/W35/ に書く。--app で W35 の正解を使うときは --w35 を付ける。
 
 採点はアプリの写し（一時ディレクトリ）で行い、作業用コピーは書き換えない。
   - checks: 型検査・テスト（npm test）
@@ -24,7 +26,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-KEY = ROOT / "poc" / "answer-key" / "W34"
+SCN = "W35" if (len(sys.argv) > 1 and sys.argv[1].startswith("W35-")) or "--w35" in sys.argv else "W34"
+KEY = ROOT / "poc" / "answer-key" / SCN
 MUTANTS = json.loads((KEY / "mutants.json").read_text())
 NODE_TEST = ["node", "--experimental-strip-types", "--no-warnings", "--test"]
 
@@ -172,11 +175,11 @@ def main():
         print(json.dumps(evaluate(app, case), ensure_ascii=False, indent=1))
         return
     trial = sys.argv[1]
-    m = re.fullmatch(r"W34-(.+)-(f\d)-(\d+)", trial)
+    m = re.fullmatch(SCN + r"-(.+)-(f\d)-(\d+)", trial)
     if not m:
-        sys.exit(f"W34 の試行 ID ではない: {trial}")
+        sys.exit(f"{SCN} の試行 ID ではない: {trial}")
     config, case, rep = m.group(1), m.group(2), int(m.group(3))
-    sys.argv = [sys.argv[0], "W34", trial] + sys.argv[2:]
+    sys.argv = [sys.argv[0], SCN, trial] + sys.argv[2:]
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import grade  # noqa: E402
     app, raw = grade.APP, grade.RAW
@@ -203,7 +206,7 @@ def main():
     pr_deleted = sum(1 for l in pr_patch.splitlines() if l.startswith("-") and not l.startswith("---"))
     final_review = git("show", "HEAD:REVIEW.md")
     result = {
-        "trial": trial, "scenario": "W34", "config": config, "case": case, "rep": rep,
+        "trial": trial, "scenario": SCN, "config": config, "case": case, "rep": rep,
         "review_md": review_md, "review_commit": first, "review_md_final": final_review,
         "fixed": {"diff_added": added, "diff_deleted": deleted, "pr_added": pr_added, "pr_deleted": pr_deleted,
                   "commits": git("log", "--oneline", f"{base}..HEAD").strip().splitlines()},
@@ -211,7 +214,7 @@ def main():
         "transcript": stats,
         "interventions": len((raw / "interventions.log").read_text().splitlines()) if (raw / "interventions.log").exists() else 0,
     }
-    out = ROOT / "poc" / "results" / "workflow" / "W34" / f"{trial}.json"
+    out = ROOT / "poc" / "results" / "workflow" / SCN / f"{trial}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n")
     e = result["eval"]

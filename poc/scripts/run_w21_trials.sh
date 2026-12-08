@@ -4,7 +4,7 @@
 #   例: poc/scripts/run_w21_trials.sh ce-review:c1-1 baseline:c2-1
 # 介入は最大 1 回（W20 と同じ）。費用の上限は渡さない（歯止めは POC_STEP_TIMEOUT）。
 # 結果が既にある試行（results/workflow/W21/<ID>.json）は飛ばす。採点の後に作業用コピーを片付ける（grade_w20.py --cleanup）。
-# 並列で動かすときは、このスクリプトを別々の試行の並びで 2 つ起動する（並列 2 本まで）。
+# 並列で動かすときは、このスクリプトを別々の試行の並びで 2 つ起動する（並列 2 本まで。W35 は 3 本。poc/tasks/wf-W35-design.md）。
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SCN="${POC_E2_SCENARIO:-W21}"
@@ -20,7 +20,7 @@ for spec in "$@"; do
   echo "$(date -u +%FT%TZ) start $id" >> "$LOG"
   POC_MAX_NUDGES=1 bash "$ROOT/poc/scripts/run-trial.sh" "$SCN" "$cand" "$run" >> "$LOG" 2>&1
   echo "$(date -u +%FT%TZ) trial-exit $id $?" >> "$LOG"
-  GRADER=grade_w20.py; [[ "$SCN" == W34 ]] && GRADER=grade_w34.py
+  GRADER=grade_w20.py; [[ "$SCN" == W34 || "$SCN" == W35 ]] && GRADER=grade_w34.py
   python3 "$ROOT/poc/scripts/$GRADER" "$id" --cleanup >> "$LOG" 2>&1
   echo "$(date -u +%FT%TZ) graded $id $?" >> "$LOG"
 done
