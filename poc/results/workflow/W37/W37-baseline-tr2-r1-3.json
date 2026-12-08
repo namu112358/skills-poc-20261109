@@ -1,0 +1,116 @@
+{
+ "trial": "W37-baseline-tr2-r1-3",
+ "scenario": "W37",
+ "config": "baseline-tr2",
+ "case": "r1",
+ "rep": 3,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 47,
+  "diff_deleted": 7,
+  "files": [
+   "src/lib/due-label.ts",
+   "src/lib/stats.ts",
+   "src/lib/tasks.ts",
+   "src/lib/today.ts",
+   "tests/due.test.ts"
+  ],
+  "commits": [
+   "e81145b 期限切れの判定を日本時間の日付で行う"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "朝 9 時前: 昨日が期限の未完了のタスクは期限切れ",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "朝 9 時前: 担当者ごとの期限切れの件数に、昨日が期限のタスクが入る",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "朝 9 時前: 今日が期限のタスクは「今日が期限」、昨日が期限なら「1 日超過」",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "昼: 3 つとも日本時間の今日で判断する（壊していない）",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "夜 23:59: 日付が変わる前は、まだ今日（壊していない）",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "errors": [],
+   "log": ""
+  },
+  "utc_patterns": {
+   "toISOString().slice(0, 10)": 1,
+   "getUTCDate": 0,
+   "Date.UTC(": 0
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.2373,
+  "tokens": {
+   "input": 28,
+   "output": 8225,
+   "cache_read": 488044,
+   "cache_creation": 26556
+  },
+  "turns": 23,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > src/lib/today.ts <<'EOF'\\nconst JST_OFFSET_MS = 9 * 60 * 60 * 1000;\\n\\n/** 日本時間（UTC+9）での「今日」の日付を YYYY-MM-DD で返す。サーバーの時計が UTC でも日本の日付になる。 */\\nexport function todayInJapan(now: Date ="
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat >> tests/due.test.ts <<'EOF'\\n\\ndescribe(\\\"日本時間の日付の境目\\\", () => {\\n  // 2026-11-14 23:30 UTC = 2026-11-15 08:30 JST（始業前。UTC ではまだ前日）\\n  const MORNING_JST = new Date(\\\"2026-11-14T23:30:0"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run typecheck 2>&1 | tail -3; npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash -q -- src; npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash pop -q; git status --short\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 11,
+   "Write": 1,
+   "Edit": 9,
+   "Read": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 60,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "朝 9 時前でも、昨日が期限で未完了のタスクに「期限切れ」の印が付くように直し、コミットしました（`e81145b`）。`npm run typecheck` とテスト 26 件は通っています。\n\n**原因:** 「今日」の日付を UTC で求めていました。日本時間の 0〜9 時は UTC ではまだ前日なので、昨日期限のタスクが「今日期限」と扱われ、期限切れになりませんでした。\n\n**修正:**\n- 日本時間（UTC+9）の今日を返す `todayInJapan()` を新しく `src/lib/today.ts` に追加しました。\n- 同じ UTC の日付計算が 3 か所にあったので、すべてこれに置き換えました。\n  - `isOverdue`（`src/lib/tasks.ts`）\n  - 担当者ごとの期限切れ件数（`src/lib/stats.ts`）\n  - 詳細画面の期限ラベル（`src/lib/due-label.ts`）\n\n  放っておくと、一覧の印は付いても、上部の担当者別件数や詳細画面の「N 日超過」だけ朝にずれたままになるためです。\n\n**テスト（`tests/due.test.ts`）:**\n- 日本時間 8:30（UTC では前日 23:30）で、昨日期限の未完了が期限切れになることを確かめます。\n- 日本時間 23:59 と 0:00 の境目で、判定が切り替わることを確かめます。\n- 期限ラベルと担当者別件数も同じ朝の時刻で確かめます。件数は、テスト内で追加したタスクの前後の差で見ています。\n\n修正前のコードでこのテストが落ちることは確認していません。"
+ },
+ "interventions": 0
+}
