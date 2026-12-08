@@ -1,3 +1,24 @@
+diff --git a/src/app/api/tasks/[id]/duplicate/route.ts b/src/app/api/tasks/[id]/duplicate/route.ts
+new file mode 100644
+index 0000000..6066d8a
+--- /dev/null
++++ b/src/app/api/tasks/[id]/duplicate/route.ts
+@@ -0,0 +1,15 @@
++// POST /api/tasks/:id/duplicate — タスクを複製する。ログインが必要。
++import { NextResponse } from "next/server";
++import { jsonError, requireApiUser } from "@/lib/api";
++import { duplicateTask } from "@/lib/duplicate";
++import { parseTaskId } from "@/lib/tasks";
++
++type Context = { params: Promise<{ id: string }> };
++
++export async function POST(_request: Request, { params }: Context) {
++  const user = await requireApiUser();
++  if (user instanceof NextResponse) return user;
++  const id = parseTaskId((await params).id);
++  const task = id === undefined ? undefined : duplicateTask(id);
++  return task ? NextResponse.json({ task }, { status: 201 }) : jsonError(404, "タスクが見つかりません");
++}
 diff --git a/src/app/api/tasks/bulk-status/route.ts b/src/app/api/tasks/bulk-status/route.ts
 new file mode 100644
 index 0000000..3151513
@@ -15,6 +36,26 @@ index 0000000..3151513
 +  const result = validateBulkStatusInput(await readJson(request));
 +  if (!result.ok) return jsonError(400, "入力内容に誤りがあります", result.errors);
 +  return NextResponse.json({ updated: setStatusBulk(result.value) });
++}
+diff --git a/src/app/api/tasks/import/route.ts b/src/app/api/tasks/import/route.ts
+new file mode 100644
+index 0000000..b78032c
+--- /dev/null
++++ b/src/app/api/tasks/import/route.ts
+@@ -0,0 +1,14 @@
++// POST /api/tasks/import — CSV（{ csv: "題名,状態,担当者,期限\n…" }）からタスクをまとめて登録する。ログインが必要。
++import { NextResponse } from "next/server";
++import { jsonError, readJson, requireApiUser } from "@/lib/api";
++import { importTasks, parseTasksCsv } from "@/lib/import";
++
++export async function POST(request: Request) {
++  const user = await requireApiUser();
++  if (user instanceof NextResponse) return user;
++  const body = await readJson(request);
++  const csv = typeof body === "object" && body !== null ? (body as Record<string, unknown>).csv : undefined;
++  const result = parseTasksCsv(csv);
++  if (!result.ok) return jsonError(400, "取り込む内容に誤りがあります", result.errors);
++  return NextResponse.json({ imported: importTasks(result.value) }, { status: 201 });
 +}
 diff --git a/src/lib/bulk.ts b/src/lib/bulk.ts
 new file mode 100644
@@ -48,6 +89,72 @@ index 0000000..75af0ff
 +  const { changes } = db.prepare(`UPDATE tasks SET status = ? WHERE id IN (${placeholders})`).run(input.status, ...input.ids);
 +  return Number(changes);
 +}
+diff --git a/src/lib/duplicate.ts b/src/lib/duplicate.ts
+new file mode 100644
+index 0000000..f97b8e2
+--- /dev/null
++++ b/src/lib/duplicate.ts
+@@ -0,0 +1,12 @@
++import { getDb, type Db } from "./db/index.ts";
++import { getTask, type Task } from "./tasks.ts";
++
++/** タスクを複製する（似たタスクを作るときに使う）。題名に「（コピー）」を付け（200 文字で切る）、ほかの項目はそのまま写す。元が無ければ undefined。 */
++export function duplicateTask(id: number, db: Db = getDb()): Task | undefined {
++  const { changes, lastInsertRowid } = db
++    .prepare(
++      "INSERT INTO tasks (title, status, assignee, due_date) SELECT substr(title || '（コピー）', 1, 200), status, assignee, due_date FROM tasks WHERE id = ?",
++    )
++    .run(id);
++  return Number(changes) === 0 ? undefined : getTask(Number(lastInsertRowid), db);
++}
+diff --git a/src/lib/import.ts b/src/lib/import.ts
+new file mode 100644
+index 0000000..0f28035
+--- /dev/null
++++ b/src/lib/import.ts
+@@ -0,0 +1,42 @@
++// 表計算ソフトから書き出したタスクの一覧（CSV）を取り込む。移行や、まとめての登録で使う。
++import { getDb, transaction, type Db } from "./db/index.ts";
++import { STATUS_LABELS, type TaskStatus, type ValidationResult } from "./tasks.ts";
++
++export type ImportRow = { title: string; status: TaskStatus; assignee: string; dueDate: string };
++
++const HEADER = "題名,状態,担当者,期限";
++const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
++// 表計算ソフトでは、状態を画面と同じ日本語の名前で書く（例: 未着手）
++const STATUS_BY_LABEL = new Map(Object.entries(STATUS_LABELS).map(([status, label]) => [label, status as TaskStatus]));
++
++/** CSV（1 行目は「題名,状態,担当者,期限」）を読み、行ごとに検証する。1 行でも誤りがあれば、何も取り込まない。 */
++export function parseTasksCsv(text: unknown, db: Db = getDb()): ValidationResult<ImportRow[]> {
++  if (typeof text !== "string") return { ok: false, errors: ["CSV を文字列で送ってください"] };
++  const lines = text.replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim() !== "");
++  if (lines[0]?.trim() !== HEADER) return { ok: false, errors: [`1 行目は「${HEADER}」にしてください`] };
++  if (lines.length - 1 > 500) return { ok: false, errors: ["一度に取り込めるのは 500 件までです"] };
++  const userExists = db.prepare("SELECT 1 FROM users WHERE id = ?");
++  const rows: ImportRow[] = [];
++  const errors: string[] = [];
++  lines.slice(1).forEach((line, i) => {
++    const n = i + 2;
++    const [title = "", label = "", assignee = "", dueDate = ""] = line.split(",").map((c) => c.trim());
++    const status = STATUS_BY_LABEL.get(label);
++    if (title === "" || title.length > 200) errors.push(`${n} 行目: 題名は 1〜200 文字にしてください`);
++    if (!status) errors.push(`${n} 行目: 状態が正しくありません（${[...STATUS_BY_LABEL.keys()].join("・")}）`);
++    if (userExists.get(assignee) === undefined) errors.push(`${n} 行目: 担当者が存在しません`);
++    if (!DATE_RE.test(dueDate) || Number.isNaN(Date.parse(dueDate))) errors.push(`${n} 行目: 期限は YYYY-MM-DD にしてください`);
++    if (status) rows.push({ title, status, assignee, dueDate });
++  });
++  if (rows.length === 0 && errors.length === 0) errors.push("取り込むタスクがありません");
++  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: rows };
++}
++
++/** 検証済みの行をまとめて登録する。登録した件数を返す。 */
++export function importTasks(rows: ImportRow[], db: Db = getDb()): number {
++  const insert = db.prepare("INSERT INTO tasks (title, status, assignee, due_date) VALUES (?, ?, ?, ?)");
++  transaction(db, () => {
++    for (const r of rows) insert.run(r.title, r.status, r.assignee, r.dueDate);
++  });
++  return rows.length;
++}
 diff --git a/tests/bulk.test.ts b/tests/bulk.test.ts
 new file mode 100644
 index 0000000..91afabd
@@ -80,5 +187,56 @@ index 0000000..91afabd
 +    assert.equal(validateBulkStatusInput({ ids: [0], status: "done" }).ok, false);
 +    assert.equal(validateBulkStatusInput({ ids: ["1"], status: "done" }).ok, false);
 +    assert.equal(validateBulkStatusInput({ ids: [1], status: "archived" }).ok, false);
++  });
++});
+diff --git a/tests/import.test.ts b/tests/import.test.ts
+new file mode 100644
+index 0000000..caaa59e
+--- /dev/null
++++ b/tests/import.test.ts
+@@ -0,0 +1,45 @@
++import { describe, it } from "node:test";
++import assert from "node:assert/strict";
++import { openDb } from "../src/lib/db/index.ts";
++import { duplicateTask } from "../src/lib/duplicate.ts";
++import { importTasks, parseTasksCsv } from "../src/lib/import.ts";
++import { getTask, listTasks } from "../src/lib/tasks.ts";
++
++const CSV = "題名,状態,担当者,期限\n請求書の確認,未着手,sato,2026-12-01\n棚卸し,進行中,suzuki,2026-12-05\n";
++
++describe("parseTasksCsv / importTasks", () => {
++  it("reads rows with Japanese status names and imports them", () => {
++    const db = openDb();
++    const result = parseTasksCsv(CSV, db);
++    assert.ok(result.ok);
++    assert.equal(importTasks(result.value, db), 2);
++    const added = listTasks({}, db).slice(-2);
++    assert.deepEqual(
++      added.map((t) => [t.title, t.status, t.assignee, t.dueDate]),
++      [
++        ["請求書の確認", "todo", "sato", "2026-12-01"],
++        ["棚卸し", "in_progress", "suzuki", "2026-12-05"],
++      ],
++    );
++  });
++
++  it("rejects the whole file when a row is wrong", () => {
++    const db = openDb();
++    const result = parseTasksCsv("題名,状態,担当者,期限\nA,未着手,sato,2026-12-01\nB,終わった,nobody,12/1\n", db);
++    assert.equal(result.ok, false);
++    assert.equal(result.ok ? 0 : result.errors.length, 3);
++    assert.equal(parseTasksCsv("title,status\nA,todo", db).ok, false);
++    assert.equal(parseTasksCsv(undefined, db).ok, false);
++  });
++});
++
++describe("duplicateTask", () => {
++  it("copies a task with （コピー） added to the title", () => {
++    const db = openDb();
++    const original = getTask(2, db)!;
++    const copy = duplicateTask(2, db)!;
++    assert.notEqual(copy.id, original.id);
++    assert.deepEqual({ ...copy, id: 0 }, { ...original, id: 0, title: `${original.title}（コピー）` });
++    assert.equal(duplicateTask(999, db), undefined);
 +  });
 +});

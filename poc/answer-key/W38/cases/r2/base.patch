@@ -1,3 +1,23 @@
+diff --git a/src/app/layout.tsx b/src/app/layout.tsx
+index 23f0335..2d60e36 100644
+--- a/src/app/layout.tsx
++++ b/src/app/layout.tsx
+@@ -1,4 +1,5 @@
+ import type { ReactNode } from "react";
++import { todayLabel } from "@/lib/date-label";
+ import { getCurrentUser } from "@/lib/session";
+ 
+ export const metadata = { title: "PoC タスク管理" };
+@@ -10,7 +11,9 @@ export default async function RootLayout({ children }: { children: ReactNode })
+       <body style={{ fontFamily: "system-ui, sans-serif", margin: 24 }}>
+         {user && (
+           <header style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 16 }}>
++            <span data-testid="today">{todayLabel()}</span>
+             <a href="/tasks">タスク一覧</a>
++            <a href="/week">今週の予定</a>
+             <span data-testid="current-user">{user.name}（{user.id}）</span>
+             <form method="post" action="/api/logout">
+               <button type="submit">ログアウト</button>
 diff --git a/src/app/page.tsx b/src/app/page.tsx
 index c029718..e8f767e 100644
 --- a/src/app/page.tsx
@@ -114,6 +134,52 @@ index 1da2fed..b78edce 100644
              </tr>
            ))}
          </tbody>
+diff --git a/src/app/week/page.tsx b/src/app/week/page.tsx
+new file mode 100644
+index 0000000..24c6923
+--- /dev/null
++++ b/src/app/week/page.tsx
+@@ -0,0 +1,28 @@
++import { requireUser } from "@/lib/session";
++import { thisWeek, listDueThisWeek } from "@/lib/week";
++
++export default async function WeekPage() {
++  await requireUser();
++  const { start, end } = thisWeek();
++  const tasks = listDueThisWeek();
++
++  return (
++    <main>
++      <h1>今週の予定</h1>
++      <p>
++        {start} 〜 {end} が期限の、まだ完了していないタスク
++      </p>
++      {tasks.length === 0 ? (
++        <p>今週が期限のタスクはありません。</p>
++      ) : (
++        <ul>
++          {tasks.map((task) => (
++            <li key={task.id} data-testid="due-this-week">
++              {task.dueDate} <a href={`/tasks/${task.id}`}>{task.title}</a>（{task.assignee}）
++            </li>
++          ))}
++        </ul>
++      )}
++    </main>
++  );
++}
+diff --git a/src/lib/date-label.ts b/src/lib/date-label.ts
+new file mode 100644
+index 0000000..d8d622a
+--- /dev/null
++++ b/src/lib/date-label.ts
+@@ -0,0 +1,6 @@
++const formatter = new Intl.DateTimeFormat("ja-JP", { month: "long", day: "numeric", weekday: "short" });
++
++/** ヘッダーに出す今日の日付（例: 11月15日(日)）。 */
++export function todayLabel(now: Date = new Date()): string {
++  return formatter.format(now);
++}
 diff --git a/src/lib/due-label.ts b/src/lib/due-label.ts
 new file mode 100644
 index 0000000..6e35af5
@@ -190,6 +256,37 @@ index 0000000..eb885ca
 +export function listDueToday(now: Date = new Date(), db: Db = getDb()): Task[] {
 +  const today = now.toISOString().slice(0, 10);
 +  return listTasks({}, db).filter((t) => t.status !== "done" && t.dueDate === today);
++}
+diff --git a/src/lib/week.ts b/src/lib/week.ts
+new file mode 100644
+index 0000000..8a41b51
+--- /dev/null
++++ b/src/lib/week.ts
+@@ -0,0 +1,25 @@
++import { getDb, type Db } from "./db/index.ts";
++import { listTasks, type Task } from "./tasks.ts";
++
++function ymd(d: Date): string {
++  const mm = String(d.getMonth() + 1).padStart(2, "0");
++  const dd = String(d.getDate()).padStart(2, "0");
++  return `${d.getFullYear()}-${mm}-${dd}`;
++}
++
++/** 今週（月曜から日曜）の初日と最終日（YYYY-MM-DD）。 */
++export function thisWeek(now: Date = new Date()): { start: string; end: string } {
++  const d = new Date(now);
++  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
++  const start = ymd(d);
++  d.setDate(d.getDate() + 6);
++  return { start, end: ymd(d) };
++}
++
++/** 「今週の予定」の画面に出す、今週が期限でまだ完了していないタスク（期限の順）。 */
++export function listDueThisWeek(now: Date = new Date(), db: Db = getDb()): Task[] {
++  const { start, end } = thisWeek(now);
++  return listTasks({}, db)
++    .filter((t) => t.status !== "done" && t.dueDate >= start && t.dueDate <= end)
++    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id - b.id);
 +}
 diff --git a/tests/stats.test.ts b/tests/stats.test.ts
 new file mode 100644

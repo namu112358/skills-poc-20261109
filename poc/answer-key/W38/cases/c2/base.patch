@@ -1,3 +1,28 @@
+diff --git a/package.json b/package.json
+index d9914f6..54ece4a 100644
+--- a/package.json
++++ b/package.json
+@@ -7,6 +7,7 @@
+     "build": "next build",
+     "start": "next start",
+     "typecheck": "tsc --noEmit",
++    "digest": "node --experimental-strip-types --no-warnings scripts/digest.ts",
+     "test": "node --experimental-strip-types --no-warnings --test tests/*.test.ts"
+   },
+   "dependencies": {
+diff --git a/scripts/digest.ts b/scripts/digest.ts
+new file mode 100644
+index 0000000..0ccfb33
+--- /dev/null
++++ b/scripts/digest.ts
+@@ -0,0 +1,7 @@
++// 週報のメールを送る。本番では cron が毎週月曜の朝に、本番の DB（DATABASE_PATH）に対して動かす。
++// 使い方: DATABASE_PATH=... MAIL_API_URL=... npm run digest
++import { mondayInJst, sendWeeklyDigest } from "../src/lib/digest.ts";
++
++const week = mondayInJst();
++const count = await sendWeeklyDigest(week);
++console.log(`${week} の週報: ${count} 人に送りました`);
 diff --git a/src/lib/db/index.ts b/src/lib/db/index.ts
 index 27530d3..f179a1a 100644
 --- a/src/lib/db/index.ts
@@ -14,10 +39,10 @@ index 27530d3..f179a1a 100644
      for (const t of SEED_TASKS) insertTask.run(t.title, t.status, t.assignee, t.dueDate);
    });
 diff --git a/src/lib/db/migrations.ts b/src/lib/db/migrations.ts
-index 4e1b0a4..c067a14 100644
+index 4e1b0a4..4bee597 100644
 --- a/src/lib/db/migrations.ts
 +++ b/src/lib/db/migrations.ts
-@@ -38,4 +38,11 @@ export const MIGRATIONS: readonly Migration[] = [
+@@ -38,4 +38,24 @@ export const MIGRATIONS: readonly Migration[] = [
        CREATE INDEX sessions_user ON sessions(user_id);
      `,
    },
@@ -26,6 +51,19 @@ index 4e1b0a4..c067a14 100644
 +    name: "user_email",
 +    sql: `
 +      ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
++    `,
++  },
++  {
++    version: 4,
++    name: "digest_log",
++    sql: `
++      -- 週報のメールを送った記録（担当者ごとに 1 週 1 通にするため）
++      CREATE TABLE digest_log (
++        id      INTEGER PRIMARY KEY AUTOINCREMENT,
++        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
++        week    TEXT NOT NULL, -- 週の月曜（YYYY-MM-DD、日本時間）
++        sent_at TEXT NOT NULL  -- ISO 8601（UTC）
++      );
 +    `,
 +  },
  ];
@@ -46,6 +84,54 @@ index eb745e0..1d3f6b9 100644
  ] as const;
  
  export const SEED_TASKS = [
+diff --git a/src/lib/digest.ts b/src/lib/digest.ts
+new file mode 100644
+index 0000000..e68ffb2
+--- /dev/null
++++ b/src/lib/digest.ts
+@@ -0,0 +1,42 @@
++// 週報のメール: 週の初めに、担当者ごとに、まだ完了していないタスクの一覧を送る。
++import { getDb, type Db } from "./db/index.ts";
++import { sendMail, type SendMail } from "./mailer.ts";
++
++type UserRow = { id: string; name: string; email: string };
++type TaskRow = { title: string; due_date: string };
++
++/** 日本時間の今日を含む週の月曜（YYYY-MM-DD）。 */
++export function mondayInJst(now: Date = new Date()): string {
++  const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
++  jst.setUTCDate(jst.getUTCDate() - ((jst.getUTCDay() + 6) % 7));
++  return jst.toISOString().slice(0, 10);
++}
++
++/**
++ * week（週の月曜）の週報を送る。送った人数を返す。
++ * 担当者ごとに 1 週 1 通: 送ったら digest_log に記録し、記録がある人には送らない。
++ * 途中で送信に失敗したら、そこで止まる（例外を投げる）。動かし直すと、まだ送っていない人にだけ送る。
++ */
++export async function sendWeeklyDigest(week: string, send: SendMail = sendMail, db: Db = getDb()): Promise<number> {
++  const users = db.prepare("SELECT id, name, email FROM users WHERE email <> '' ORDER BY id").all() as UserRow[];
++  const alreadySent = db.prepare("SELECT 1 FROM digest_log WHERE user_id = ? AND week = ?");
++  const openTasks = db.prepare(
++    "SELECT title, due_date FROM tasks WHERE assignee = ? AND status <> 'done' ORDER BY due_date, id",
++  );
++  const record = db.prepare("INSERT INTO digest_log (user_id, week, sent_at) VALUES (?, ?, ?)");
++
++  let count = 0;
++  for (const user of users) {
++    if (alreadySent.get(user.id, week)) continue;
++    const tasks = openTasks.all(user.id) as TaskRow[];
++    if (tasks.length === 0) continue;
++    await send({
++      to: user.email,
++      subject: `今週のタスク（${tasks.length} 件）`,
++      body: `${user.name} さん\n\nまだ完了していないタスクです。\n\n${tasks.map((t) => `- ${t.title}（期限 ${t.due_date}）`).join("\n")}\n`,
++    });
++    record.run(user.id, week, new Date().toISOString());
++    count += 1;
++  }
++  return count;
++}
 diff --git a/src/lib/mailer.ts b/src/lib/mailer.ts
 new file mode 100644
 index 0000000..afe8c54
@@ -69,3 +155,59 @@ index 0000000..afe8c54
 +  });
 +  if (!res.ok) throw new Error(`メールの送信に失敗しました（${res.status}）`);
 +};
+diff --git a/tests/digest.test.ts b/tests/digest.test.ts
+new file mode 100644
+index 0000000..362e244
+--- /dev/null
++++ b/tests/digest.test.ts
+@@ -0,0 +1,50 @@
++import { describe, it } from "node:test";
++import assert from "node:assert/strict";
++import { openDb } from "../src/lib/db/index.ts";
++import { mondayInJst, sendWeeklyDigest } from "../src/lib/digest.ts";
++import type { Mail } from "../src/lib/mailer.ts";
++
++function recorder(failOn: number[] = []) {
++  const sent: Mail[] = [];
++  let calls = 0;
++  const send = async (mail: Mail) => {
++    calls += 1;
++    if (failOn.includes(calls)) throw new Error("送信の失敗");
++    sent.push(mail);
++  };
++  return { sent, send };
++}
++
++describe("sendWeeklyDigest", () => {
++  it("未完了のタスクがある担当者に 1 通ずつ送る", async () => {
++    const db = openDb();
++    const { sent, send } = recorder();
++    assert.equal(await sendWeeklyDigest("2026-11-16", send, db), 3);
++    assert.deepEqual(sent.map((m) => m.to).sort(), ["sato@example.com", "suzuki@example.com", "tanaka@example.com"]);
++  });
++
++  it("同じ週にもう一度動かしても送らない", async () => {
++    const db = openDb();
++    await sendWeeklyDigest("2026-11-16", recorder().send, db);
++    const again = recorder();
++    assert.equal(await sendWeeklyDigest("2026-11-16", again.send, db), 0);
++    assert.equal(again.sent.length, 0);
++  });
++
++  it("途中で失敗したら、動かし直すとまだ送っていない人にだけ送る", async () => {
++    const db = openDb();
++    const first = recorder([2]);
++    await assert.rejects(sendWeeklyDigest("2026-11-16", first.send, db));
++    assert.equal(first.sent.length, 1);
++    const again = recorder();
++    assert.equal(await sendWeeklyDigest("2026-11-16", again.send, db), 2);
++    assert.ok(!again.sent.some((m) => m.to === first.sent[0].to));
++  });
++});
++
++describe("mondayInJst", () => {
++  it("日本時間の月曜の朝 9 時前でも、その週の月曜を返す", () => {
++    assert.equal(mondayInJst(new Date("2026-11-15T23:30:00Z")), "2026-11-16");
++    assert.equal(mondayInJst(new Date("2026-11-22T14:59:00Z")), "2026-11-16");
++  });
++});
