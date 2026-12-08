@@ -1,0 +1,84 @@
+diff --git a/src/app/api/tasks/bulk-status/route.ts b/src/app/api/tasks/bulk-status/route.ts
+new file mode 100644
+index 0000000..3151513
+--- /dev/null
++++ b/src/app/api/tasks/bulk-status/route.ts
+@@ -0,0 +1,12 @@
++// POST /api/tasks/bulk-status — 複数のタスクの状態をまとめて変える（棚卸しで使う）。ログインが必要。
++import { NextResponse } from "next/server";
++import { jsonError, readJson, requireApiUser } from "@/lib/api";
++import { setStatusBulk, validateBulkStatusInput } from "@/lib/bulk";
++
++export async function POST(request: Request) {
++  const user = await requireApiUser();
++  if (user instanceof NextResponse) return user;
++  const result = validateBulkStatusInput(await readJson(request));
++  if (!result.ok) return jsonError(400, "入力内容に誤りがあります", result.errors);
++  return NextResponse.json({ updated: setStatusBulk(result.value) });
++}
+diff --git a/src/lib/bulk.ts b/src/lib/bulk.ts
+new file mode 100644
+index 0000000..75af0ff
+--- /dev/null
++++ b/src/lib/bulk.ts
+@@ -0,0 +1,26 @@
++import { getDb, type Db } from "./db/index.ts";
++import { isTaskStatus, type TaskStatus, type ValidationResult } from "./tasks.ts";
++
++export type BulkStatusInput = { ids: number[]; status: TaskStatus };
++
++/** まとめて状態を変える API に送られた内容を検証する。ID は 1〜100 件の正の整数。 */
++export function validateBulkStatusInput(body: unknown): ValidationResult<BulkStatusInput> {
++  if (typeof body !== "object" || body === null || Array.isArray(body)) {
++    return { ok: false, errors: ["リクエストの形式が正しくありません"] };
++  }
++  const b = body as Record<string, unknown>;
++  const errors: string[] = [];
++  const ids = Array.isArray(b.ids) ? b.ids : [];
++  if (ids.length === 0 || ids.length > 100 || !ids.every((id) => Number.isSafeInteger(id) && (id as number) > 0)) {
++    errors.push("タスクの ID は 1〜100 件の正の整数で指定してください");
++  }
++  if (!isTaskStatus(b.status)) errors.push("ステータスが正しくありません");
++  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: { ids: ids as number[], status: b.status as TaskStatus } };
++}
++
++/** 複数のタスクの状態をまとめて変える（棚卸しで使う）。存在しない ID は無視する。変えた件数を返す。 */
++export function setStatusBulk(input: BulkStatusInput, db: Db = getDb()): number {
++  const placeholders = input.ids.map(() => "?").join(", ");
++  const { changes } = db.prepare(`UPDATE tasks SET status = ? WHERE id IN (${placeholders})`).run(input.status, ...input.ids);
++  return Number(changes);
++}
+diff --git a/tests/bulk.test.ts b/tests/bulk.test.ts
+new file mode 100644
+index 0000000..91afabd
+--- /dev/null
++++ b/tests/bulk.test.ts
+@@ -0,0 +1,28 @@
++import { describe, it } from "node:test";
++import assert from "node:assert/strict";
++import { setStatusBulk, validateBulkStatusInput } from "../src/lib/bulk.ts";
++import { openDb } from "../src/lib/db/index.ts";
++import { getTask } from "../src/lib/tasks.ts";
++
++describe("setStatusBulk", () => {
++  it("changes the status of the given tasks and ignores unknown ids", () => {
++    const db = openDb();
++    assert.equal(setStatusBulk({ ids: [4, 5, 999], status: "in_progress" }, db), 2);
++    assert.equal(getTask(4, db)?.status, "in_progress");
++    assert.equal(getTask(5, db)?.status, "in_progress");
++    assert.equal(getTask(6, db)?.status, "todo");
++  });
++});
++
++describe("validateBulkStatusInput", () => {
++  it("accepts ids and a status", () => {
++    assert.deepEqual(validateBulkStatusInput({ ids: [1, 2], status: "done" }), { ok: true, value: { ids: [1, 2], status: "done" } });
++  });
++
++  it("rejects empty ids, bad ids and unknown statuses", () => {
++    assert.equal(validateBulkStatusInput({ ids: [], status: "done" }).ok, false);
++    assert.equal(validateBulkStatusInput({ ids: [0], status: "done" }).ok, false);
++    assert.equal(validateBulkStatusInput({ ids: ["1"], status: "done" }).ok, false);
++    assert.equal(validateBulkStatusInput({ ids: [1], status: "archived" }).ok, false);
++  });
++});

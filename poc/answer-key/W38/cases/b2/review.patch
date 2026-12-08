@@ -1,0 +1,189 @@
+diff --git a/src/app/tasks/[id]/page.tsx b/src/app/tasks/[id]/page.tsx
+index 6325e66..0dfc440 100644
+--- a/src/app/tasks/[id]/page.tsx
++++ b/src/app/tasks/[id]/page.tsx
+@@ -27,6 +27,12 @@ export default async function TaskDetailPage({ params }: Props) {
+         <dd data-testid="task-assignee">{assignee?.name ?? task.assignee}</dd>
+         <dt>期限</dt>
+         <dd data-testid="task-due-date">{task.dueDate}</dd>
++        {task.status === "on_hold" && (
++          <>
++            <dt>保留の理由</dt>
++            <dd data-testid="task-hold-reason">{task.holdReason}</dd>
++          </>
++        )}
+       </dl>
+     </main>
+   );
+diff --git a/src/lib/db/migrations.ts b/src/lib/db/migrations.ts
+index 4e1b0a4..3cdf785 100644
+--- a/src/lib/db/migrations.ts
++++ b/src/lib/db/migrations.ts
+@@ -38,4 +38,24 @@ export const MIGRATIONS: readonly Migration[] = [
+       CREATE INDEX sessions_user ON sessions(user_id);
+     `,
+   },
++  {
++    // 状態に「保留」を足し、保留の理由を持てるようにする（SQLite は CHECK を変えられないので、表を作り直す）
++    version: 3,
++    name: "task_on_hold",
++    sql: `
++      CREATE TABLE tasks_new (
++        id          INTEGER PRIMARY KEY AUTOINCREMENT,
++        title       TEXT NOT NULL,
++        status      TEXT NOT NULL CHECK (status IN ('todo', 'in_progress', 'done', 'on_hold')),
++        assignee    TEXT NOT NULL REFERENCES users(id),
++        due_date    TEXT NOT NULL,
++        hold_reason TEXT
++      );
++      INSERT INTO tasks_new (id, title, status, assignee, due_date)
++        SELECT id, title, status, assignee, due_date FROM tasks;
++      DROP TABLE tasks;
++      ALTER TABLE tasks_new RENAME TO tasks;
++      CREATE INDEX tasks_assignee ON tasks(assignee);
++    `,
++  },
+ ];
+diff --git a/src/lib/tasks.ts b/src/lib/tasks.ts
+index b533ce9..0115880 100644
+--- a/src/lib/tasks.ts
++++ b/src/lib/tasks.ts
+@@ -1,6 +1,6 @@
+ import { getDb, type Db } from "./db/index.ts";
+ 
+-export type TaskStatus = "todo" | "in_progress" | "done";
++export type TaskStatus = "todo" | "in_progress" | "done" | "on_hold";
+ 
+ export type Task = {
+   id: number;
+@@ -8,14 +8,16 @@ export type Task = {
+   status: TaskStatus;
+   assignee: string;
+   dueDate: string; // YYYY-MM-DD
++  holdReason: string | null; // 保留の理由（保留のタスクだけ）
+ };
+ 
+-export const TASK_STATUSES: readonly TaskStatus[] = ["todo", "in_progress", "done"];
++export const TASK_STATUSES: readonly TaskStatus[] = ["todo", "in_progress", "done", "on_hold"];
+ 
+ export const STATUS_LABELS: Record<TaskStatus, string> = {
+   todo: "未着手",
+   in_progress: "進行中",
+   done: "完了",
++  on_hold: "保留",
+ };
+ 
+ export function isTaskStatus(value: unknown): value is TaskStatus {
+@@ -26,21 +28,35 @@ export type TaskFilter = {
+   status?: TaskStatus;
+ };
+ 
+-type TaskRow = { id: number; title: string; status: TaskStatus; assignee: string; due_date: string };
++type TaskRow = {
++  id: number;
++  title: string;
++  status: TaskStatus;
++  assignee: string;
++  due_date: string;
++  hold_reason: string | null;
++};
+ 
+ function toTask(row: TaskRow): Task {
+-  return { id: row.id, title: row.title, status: row.status, assignee: row.assignee, dueDate: row.due_date };
++  return {
++    id: row.id,
++    title: row.title,
++    status: row.status,
++    assignee: row.assignee,
++    dueDate: row.due_date,
++    holdReason: row.hold_reason,
++  };
+ }
+ 
+ export function listTasks(filter: TaskFilter = {}, db: Db = getDb()): Task[] {
+   const rows = db
+-    .prepare("SELECT id, title, status, assignee, due_date FROM tasks WHERE (:status IS NULL OR status = :status) ORDER BY id")
++    .prepare("SELECT id, title, status, assignee, due_date, hold_reason FROM tasks WHERE (:status IS NULL OR status = :status) ORDER BY id")
+     .all({ status: filter.status ?? null }) as TaskRow[];
+   return rows.map(toTask);
+ }
+ 
+ export function getTask(id: number, db: Db = getDb()): Task | undefined {
+-  const row = db.prepare("SELECT id, title, status, assignee, due_date FROM tasks WHERE id = ?").get(id) as
++  const row = db.prepare("SELECT id, title, status, assignee, due_date, hold_reason FROM tasks WHERE id = ?").get(id) as
+     | TaskRow
+     | undefined;
+   return row && toTask(row);
+@@ -52,7 +68,7 @@ export function parseTaskId(value: unknown): number | undefined {
+   return Number(value);
+ }
+ 
+-export type TaskInput = Omit<Task, "id">;
++export type TaskInput = Omit<Task, "id" | "holdReason"> & { holdReason?: string | null };
+ 
+ export type ValidationResult<T> = { ok: true; value: T } | { ok: false; errors: string[] };
+ 
+@@ -95,13 +111,21 @@ export function validateTaskInput(
+       errors.push("期限は YYYY-MM-DD 形式で入力してください");
+     } else value.dueDate = b.dueDate;
+   }
++  if ("holdReason" in b) {
++    if (typeof b.holdReason !== "string" || b.holdReason.trim() === "" || b.holdReason.length > 200) {
++      errors.push("保留の理由は 1〜200 文字で入力してください");
++    } else value.holdReason = b.holdReason.trim();
++  }
++  if (value.status === "on_hold" && !value.holdReason) {
++    errors.push("保留にするときは理由を入力してください");
++  }
+   return errors.length > 0 ? { ok: false, errors } : { ok: true, value };
+ }
+ 
+ export function createTask(input: TaskInput, db: Db = getDb()): Task {
+   const { lastInsertRowid } = db
+-    .prepare("INSERT INTO tasks (title, status, assignee, due_date) VALUES (?, ?, ?, ?)")
+-    .run(input.title, input.status, input.assignee, input.dueDate);
++    .prepare("INSERT INTO tasks (title, status, assignee, due_date, hold_reason) VALUES (?, ?, ?, ?, ?)")
++    .run(input.title, input.status, input.assignee, input.dueDate, input.holdReason ?? null);
+   return getTask(Number(lastInsertRowid), db)!;
+ }
+ 
+@@ -110,11 +134,12 @@ export function updateTask(id: number, changes: Partial<TaskInput>, db: Db = get
+   const current = getTask(id, db);
+   if (!current) return undefined;
+   const next = { ...current, ...changes };
+-  db.prepare("UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ? WHERE id = ?").run(
++  db.prepare("UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?, hold_reason = ? WHERE id = ?").run(
+     next.title,
+     next.status,
+     next.assignee,
+     next.dueDate,
++    next.holdReason ?? null,
+     id,
+   );
+   return getTask(id, db);
+diff --git a/tests/tasks.test.ts b/tests/tasks.test.ts
+index 66029e6..4d19f5f 100644
+--- a/tests/tasks.test.ts
++++ b/tests/tasks.test.ts
+@@ -32,6 +32,7 @@ describe("getTask", () => {
+       status: "done",
+       assignee: "sato",
+       dueDate: "2026-11-02",
++      holdReason: null,
+     });
+     assert.equal(getTask(999, db), undefined);
+   });
+@@ -69,6 +70,13 @@ describe("validateTaskInput", () => {
+     });
+     assert.equal(validateTaskInput({ status: "x" }, { partial: true }, openDb()).ok, false);
+   });
++  it("requires a reason to put a task on hold", () => {
++    assert.equal(validateTaskInput({ ...valid, status: "on_hold" }, {}, openDb()).ok, false);
++    assert.deepEqual(validateTaskInput({ ...valid, status: "on_hold", holdReason: " 返事待ち " }, {}, openDb()), {
++      ok: true,
++      value: { ...valid, title: "新しいタスク", status: "on_hold", holdReason: "返事待ち" },
++    });
++  });
+ });
+ 
+ describe("createTask / updateTask", () => {

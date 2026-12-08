@@ -1,0 +1,71 @@
+diff --git a/src/lib/db/index.ts b/src/lib/db/index.ts
+index 27530d3..f179a1a 100644
+--- a/src/lib/db/index.ts
++++ b/src/lib/db/index.ts
+@@ -24,8 +24,8 @@ export function seed(db: Db): void {
+   const { n } = db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number };
+   if (n > 0) return;
+   transaction(db, () => {
+-    const insertUser = db.prepare("INSERT INTO users (id, name, password_hash) VALUES (?, ?, ?)");
+-    for (const u of SEED_USERS) insertUser.run(u.id, u.name, hashPassword(SEED_PASSWORD));
++    const insertUser = db.prepare("INSERT INTO users (id, name, email, password_hash) VALUES (?, ?, ?, ?)");
++    for (const u of SEED_USERS) insertUser.run(u.id, u.name, u.email, hashPassword(SEED_PASSWORD));
+     const insertTask = db.prepare("INSERT INTO tasks (title, status, assignee, due_date) VALUES (?, ?, ?, ?)");
+     for (const t of SEED_TASKS) insertTask.run(t.title, t.status, t.assignee, t.dueDate);
+   });
+diff --git a/src/lib/db/migrations.ts b/src/lib/db/migrations.ts
+index 4e1b0a4..c067a14 100644
+--- a/src/lib/db/migrations.ts
++++ b/src/lib/db/migrations.ts
+@@ -38,4 +38,11 @@ export const MIGRATIONS: readonly Migration[] = [
+       CREATE INDEX sessions_user ON sessions(user_id);
+     `,
+   },
++  {
++    version: 3,
++    name: "user_email",
++    sql: `
++      ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
++    `,
++  },
+ ];
+diff --git a/src/lib/db/seed.ts b/src/lib/db/seed.ts
+index eb745e0..1d3f6b9 100644
+--- a/src/lib/db/seed.ts
++++ b/src/lib/db/seed.ts
+@@ -3,9 +3,9 @@
+ /** 初期ユーザー共通のパスワード（PoC の検証用。本番では使わない）。 */
+ export const SEED_PASSWORD = "password";
+ export const SEED_USERS = [
+-  { id: "sato", name: "佐藤" },
+-  { id: "suzuki", name: "鈴木" },
+-  { id: "tanaka", name: "田中" },
++  { id: "sato", name: "佐藤", email: "sato@example.com" },
++  { id: "suzuki", name: "鈴木", email: "suzuki@example.com" },
++  { id: "tanaka", name: "田中", email: "tanaka@example.com" },
+ ] as const;
+ 
+ export const SEED_TASKS = [
+diff --git a/src/lib/mailer.ts b/src/lib/mailer.ts
+new file mode 100644
+index 0000000..afe8c54
+--- /dev/null
++++ b/src/lib/mailer.ts
+@@ -0,0 +1,17 @@
++// 社内のメール送信 API（環境変数 MAIL_API_URL）でメールを送る。
++
++export type Mail = { to: string; subject: string; body: string };
++export type SendMail = (mail: Mail) => Promise<void>;
++
++/** メールを 1 通送る。送れなかったとき（API の誤り・時間切れ）は例外を投げる。 */
++export const sendMail: SendMail = async (mail) => {
++  const url = process.env.MAIL_API_URL;
++  if (!url) throw new Error("MAIL_API_URL が設定されていません");
++  const res = await fetch(url, {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify(mail),
++    signal: AbortSignal.timeout(10_000),
++  });
++  if (!res.ok) throw new Error(`メールの送信に失敗しました（${res.status}）`);
++};
