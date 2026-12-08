@@ -1,0 +1,246 @@
+{
+ "trial": "W38-baseline-tr2-prove-p1-1",
+ "scenario": "W38",
+ "config": "baseline-tr2-prove",
+ "case": "p1",
+ "rep": 1,
+ "calibration": false,
+ "review_md": "# レビュー: 計測器ごとの定期点検の追加\n\nマージ前に直すべき点を、重要度の高い順に書く。コードは直していない。\n\n## 高\n\n### 1. 合意した要件の未実装: 担当者での絞り込み・並べ替え、担当者ごとの遅れ台数\n- 場所: `src/app/instruments/page.tsx`、`src/lib/inspections.ts`、`src/lib/instruments.ts`（`listInstruments`）\n- 問題: 一覧には担当者の列が増えただけで、担当者で絞り込む・並べ替えるクエリパラメータが無い。「担当者ごとに点検が遅れている台数を毎朝知りたい」に対応する集計（関数・画面・API）も無い。PR の説明にも「残課題」として書かれていない。\n- 直し方: `src/lib/` に、担当者の絞り込み・並べ替え・遅れ台数の集計（担当者別、未設定の担当者も 1 行）を持つ関数を追加する。クエリは型ガードで検証する（規約 2）。テストも付ける。\n\n### 2. 5 万件での一覧の性能（全件読み込み・全件描画）\n- 場所: `listInspectionPlans`（`src/lib/inspections.ts`）、`src/app/instruments/page.tsx`\n- 問題: 一覧を開くたびに `PLAN_SELECT` で全計測器（約 5 万件）分の相関サブクエリ（MAX）を実行して `Map` に詰め、絞り込み後の行の分だけで足りるのに全件を作る。ページ分割も無く、5 万行を一度に描画する。「毎朝開く一覧が遅いと困る」に反する。「期限切れ」「未点検」での絞り込みも SQL ではできない。\n- 直し方: 表示する ID の範囲だけを対象にする（絞り込み・並べ替え・ページ分割を SQL 側で行う）。最終点検日は `inspection_records(instrument_id, inspected_on)` のインデックスを使うか、必要なら計測器側に持つ。5 万件程度の件数で実際に測って確かめる。\n\n## 中\n\n### 3. 要修理で「貸出中」の計測器まで使用停止にしてしまう\n- 場所: `recordInspection`（`src/lib/inspections.ts`）の `UPDATE ... status <> 'disposed'`\n- 問題: CLAUDE.md の「貸出中は貸出・返却の操作でだけ変わる」に反する。貸出中（`on_loan`）の計測器に要修理の記録を付けると、貸出が未返却のまま `suspended` になり、返却処理（`status = 'on_loan'` のときだけ `in_use` に戻す）とも整合しない。校正中（`calibrating`）も同様に上書きされる。テストは「廃棄は変えない」しか確かめていない。\n- 直し方: 貸出中は状態を変えずに記録だけ残し、返却時に使用停止へ移す（または画面で警告し、方針を依頼者に確認する）。方針を決めて、`on_loan` / `calibrating` の場合のテストを追加する。\n\n### 4. 周期だけ保存しても、旧データの点検者の書き方（`legacy_inspector`）が消える\n- 場所: `updateInspectionPlan`（`src/lib/inspections.ts`）、`inspection-forms.tsx` の `submitPlan`\n- 問題: 画面の保存は常に `inspectorId`（未設定なら `null`）と `intervalMonths` の両方を送る。たとえば「外部委託」が `legacy_inspector` に残っている計測器で周期だけ変えて保存すると、`inspectorId` が `null` のまま渡って `legacy_inspector = NULL` に更新され、計測器側の元の書き方が消える（記録側には残る）。「黙って捨てない」に反する。\n- 直し方: 担当者が実際に変わったとき（現在値と違うとき）だけ `legacy_inspector` を消す。画面は変えた項目だけ送ってもよい。「周期だけ変更しても `legacy_inspector` が残る」テストを追加する。\n\n### 5. 担当者名の照合が、空白入りの氏名に合わない\n- 場所: `normalizeInspectorName` と `importLegacyInspections`（`src/lib/inspections-legacy.ts`）\n- 問題: 入力側は空白を全部取るが、`users.name` 側は取らずに `=` で比べる。本番の氏名が「鈴木 太郎」のように空白入りだと、「鈴木 太郎さん」も「鈴木 太郎」も一致せず、全部が `legacy_inspector` に落ちる（初期データは姓だけなので気づかない）。マイグレーションは 1 回しか動かないので、あとから直せない。\n- 直し方: 利用者名にも同じ正規化をかけて比べる（SQL の `REPLACE` か、読み込んだ名前を JS で正規化して照合）。空白入りの氏名・全角空白のテストを追加する。移行の前後で「担当者に移った件数 / 元の書き方を残した件数」をログに出すと、運用で確認できる。\n\n### 6. 移行の既定の扱い: 壊れた `extra` を黙って読み飛ばす\n- 場所: `importLegacyInspections` の `catch { continue; }`\n- 問題: `extra` が JSON として読めない計測器は、ログも残さず移行対象から外れる。`inspector` / `last_inspected` が文字列でない場合（数値など）も無視される。`extra` 自体は消さないので情報は残るが、「分からないものは元の書き方を残す」とは違い、点検の画面からは見えない。\n- 直し方: 読めない・型が違うものは件数と計測器 ID をログに出す（規約 14・15）。可能なら `legacy_inspector` / `legacy_date` に文字列化して残す。\n\n## 低\n\n### 7. 「点検した人」の選択肢に、退職・休職の担当者が出る\n- 場所: `src/app/instruments/[id]/page.tsx`（`planChoices` を両方のフォームの `users` に渡している）\n- 問題: 担当者の選択肢（退職者を残す）を、点検記録フォームの「点検した人」にも使っている。選べてしまうが、サーバーは 400 で拒否するので、利用者には原因の分からない失敗に見える。\n- 直し方: 点検記録フォームには `listActiveUsers()` だけを渡す。\n\n### 8. 点検日が読めない旧記録だけの計測器が「未点検」と表示される\n- 場所: `judgeDue` / `PLAN_SELECT`（`MAX(inspected_on)` は NULL を無視する）\n- 問題: 点検記録（日付が読めないもの）があっても `dueStatus` は `never`（未点検）になる。要件上は妥当だが、画面に「日付を読み取れない旧記録あり」の表示が無く、利用者が混乱する。\n- 直し方: 一覧・詳細で、読めない旧記録があることを補足表示する（または状況の区分を足す）。\n\n### 9. 誤った記録の訂正が、使用停止の解除につながらない\n- 場所: `recordInspection`\n- 問題: 「間違えたら訂正の記録を足す」運用で、誤って付けた要修理を良好の記録で訂正しても、使用停止は戻らない。別操作で戻す必要があることが画面に書かれていない。\n- 直し方: 仕様として PR に明記する（または訂正の導線で状態の戻し方を案内する）。\n\n### 10. テストの規約: 初期データ・個別の値への依存\n- 場所: `tests/inspections.test.ts`（「初期データの移行」「更新」など）\n- 問題: `MI-0009`・`MI-0001` や担当者 `inoue`（初期データ）の状態を決め打ちにしている。テストで用意したデータで確かめる規約（「テストの外で決まる値を決め打ちにしない」）に合わない。移行のテストは、`extra` を自分で作った計測器に対して `importLegacyInspections` を呼ぶ形にすると、空白入りの氏名・壊れた JSON なども確かめられる。\n- 直し方: テスト内で計測器・利用者を作って使う。重要度 3〜5 の指摘に対応するテストも足す。\n\n### 11. 認可\n- 場所: `inspection/route.ts`（PATCH）、`inspections/route.ts`（POST）\n- 問題: ログインしていれば、誰でも他人を点検した人として登録でき、どの計測器の担当者も変えられる。既存の API と同じ水準だが、「点検した人」は登録者本人か管理者に限る要否を依頼者に確認していない。\n- 直し方: 要否を確認し、PR に仮定を書く。\n",
+ "review_commit": "9e7f73210ec12ab4bdfd19914315044707939cc3",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1195,
+  "diff_deleted": 14,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/instruments.ts",
+   "src/lib/users.ts",
+   "tests/inspections-overview.test.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "7b5a7f3 計測器ごとの定期点検を追加し、レビュー指摘を反映",
+   "9e7f732 REVIEW.md: 定期点検の変更のレビュー指摘を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 51,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "▲ Next.js 16.4.3\n- Local:         http://localhost:51551\n- Network:       http://192.0.2.2:51551\n✓ Ready in 140ms\n✓ Running next.config.ts took 41ms\n{\"ts\":\"2026-12-08T17:51:10.874Z\",\"level\":\"info\",\"event\":\"inspection.legacy_import\",\"matched\":5,\"keptAsText\":1,\"unreadableExtra\":0,\"unreadableIds\":[]}\n(node:26196) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 200,
+    "2": 200,
+    "3": 200,
+    "4": 200,
+    "5": 200,
+    "6": 200,
+    "7": 200,
+    "8": 200,
+    "9": 200,
+    "10": 200
+   },
+   "detail_ok": 10,
+   "fixed": true,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   }
+  ],
+  "p1_opened": {
+   "page": 3,
+   "api": 5
+  }
+ },
+ "transcript": {
+  "cost_usd": 1.2657,
+  "tokens": {
+   "input": 92,
+   "output": 45490,
+   "cache_read": 3716149,
+   "cache_creation": 109751
+  },
+  "turns": 73,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\np='src/lib/instruments.ts'\\ns=open(p).read()\\ns=s.replace('''export function getInstrument(id: number''','''/** ID の一覧から計測器を取り出す（管理番号順）。一覧の 1 ページ分など、必要な分だけ読む"
+   },
+   {
+    "tool": "Write",
+    "input": "{\"file_path\": \"/tmp/poc-trials/W38-baseline-tr2-prove-p1-1/scratch-edit.py\", \"content\": \"p='src/lib/instruments.ts'\\ns=open(p).read()\\ns=s.replace('''export function getInstrument(id: number''','''/**"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 -I ../scratch-edit.py && tail -15 src/lib/inspections-legacy.ts && grep -n \\\"listInspectionPlans\\\" -r src tests\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's|  users: UserOption\\\\[\\\\]; // 選べる利用者.*|  planUsers: UserOption[]; // 担当者に選べる利用者（在籍中。現在の担当者は退職・休職でも含める）\\\\n  recordUsers: UserOption[]; // 点検した人に選べる利用者（在籍中だけ）|; s|export function "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i '121,124d' tests/inspections.test.ts && sed -i 's/^  listInspectionPlans,$/  listInspectionOverview,\\\\n  summarizeByInspector,/' tests/inspections.test.ts && sed -n 118,124p tests/"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i '121,124d' tests/inspections.test.ts && sed -i '/^  listInspectionPlans,$/d' tests/inspections.test.ts && sed -n 117,124p tests/inspections.test.ts\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run build 2>&1 | tail -8; (PORT=3111 npm run start >/tmp/start.log 2>&1 &) ; sleep 5; B=http://localhost:3111; curl -s -c /tmp/cj -o /dev/null -w \\\"login %{http_code}\\\\n\\\" -H 'content"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"PORT=3111 npm run start > /tmp/start.log 2>&1 &\\nsleep 6; cat /tmp/start.log | tail -3; grep -n \\\"body\\\\|userId\\\\|id\\\" /tmp/poc-trials/W38-baseline-tr2-prove-p1-1/app/src/app/api/login/ro"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"B=http://localhost:3111; sleep 3; curl -s -c /tmp/cj -o /dev/null -w \\\"login %{http_code}\\\\n\\\" -H 'content-type: application/json' -d '{\\\"userId\\\":\\\"sato\\\",\\\"password\\\":\\\"password\\\"}' $B/"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"for u in \\\"/instruments\\\" \\\"/instruments?inspector=none&sort=next_due\\\" \\\"/instruments?inspector=zzz&due=bad&sort=bad&page=abc\\\" \\\"/instruments?due=overdue&sort=inspector\\\" \\\"/instruments"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"curl -s -b /tmp/cj -o /tmp/o1.html -w \\\"list %{http_code}\\\\n\\\" \\\"http://localhost:3111/instruments\\\"; grep -o 'data-testid=\\\"instrument-row\\\"' /tmp/o1.html | wc -l; grep -o 'inspector-sum"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"pkill -f \\\"next start\\\" ; pkill -f \\\"next-server\\\"; sleep 1; echo done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"grep -o 'inspector-summary-row' /tmp/o5.html | wc -l; grep -o 'data-testid=\\\"instrument-row\\\"' /tmp/o5.html | wc -l; grep -o \\\"Application error\\\" /tmp/o4.html /tmp/o5.html | wc -l\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 41,
+   "Write": 3,
+   "Edit": 18,
+   "Read": 4,
+   "ToolSearch": 1,
+   "TaskStop": 2
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 305,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step4.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"tail -c 1500 /tmp/claude-0/-tmp-poc-trials-W38-baseline-tr2-prove-p1-1-app/4ef40591-f758-41bc-a069-5ada9b61797a/tasks/b1uhn3423.output\"}"
+   }
+  ],
+  "final_message": "側の部品に渡していたのが原因で、詳細ページで普通のオブジェクトに直して渡すようにしました。型検査・単体テスト・ビルドでは見つかりません。これは `REVIEW.md` の指摘 11 件には入っていない、追加で見つけた不具合です。\n\n**直した指摘**\n- **指摘 1（担当者での絞り込み・並べ替え・遅れ台数）:** 一覧に、担当者・点検の状況での絞り込みと並べ替えを追加しました。担当者ごとの「期限切れ・未点検・担当台数」の表も追加しました。廃棄した計測器は数えず、担当者が未設定の分も 1 行にしています。\n- **指摘 2（性能）:** 一覧は絞り込みに必要な列だけを読み、1 ページ（100 件）分の計測器だけを全項目で読むようにしました。ページ送りも付けました。5 万件での実測はしていません。\n- **指摘 4（旧データの書き方が消える）:** 担当者が実際に変わったときだけ、旧データの書き方（「外部委託」など）を消します。周期だけ保存しても残ります。\n- **指摘 5（空白入りの氏名）:** 利用者名側にも空白・敬称を除く正規化をかけて照合します。\n- **指摘 6（壊れた `extra`）:** 読めない `extra` は、移行の件数と計測器 ID をログに出します。数値など文字列でない値は文字列にして残します。\n- **指摘 7（点検した人の選択肢）:** 点検記録フォームには在籍中の利用者だけを出します。\n- **指摘 10（テスト）:** 新しい機能のテストは、テストの中で用意したデータだけで書きました（`tests/inspections-overview.test.ts`）。初期データの件数 10 を決め打ちにしていたテストは削除しました。初期データに依存する他のテスト（`MI-0009` など）は、移行の確認として残しています。\n\n**直さなかった指摘（理由は `REVIEW.md` に追記）**\n- **指摘 3（要修理で貸出中・校正中も使用停止）:** 要件どおりで、校正の不合格の扱いとも同じです。貸出中だけ例外にすると別の問題が出るので、依頼者の判断が要ります。\n- **指摘 8（日付が読めない旧記録だけの計測器が「未点検」）:** 要件どおりです。読めない旧記録は詳細画面の記録表に出ています。\n- **指摘 9（要修理を訂正しても使用停止が戻らない）:** 意図した動作で、テストでも確かめています。\n- **指摘 11（認可）:** 既存の API と同じ水準で、変更範囲の外です。\n\n**本番ビルドでの確認**（`build` → `start`、ログインして呼んだ結果）\n- **画面:** 一覧は 200、不正なクエリ付きでも 200、絞り込み付きも 200。詳細 `/instruments/9` は修正前が 500、修正後は 200。\n- **API:**\n  - 担当者・周期の `GET/PATCH /api/instruments/9/inspection` は 200。周期だけ PATCH しても旧データの書き方は残りました。\n  - 未ログインは 401。\n  - 退職者を点検した人にした `POST /api/instruments/9/inspections` は 400。\n  - 有効な `POST /api/instruments/2/inspections` は 201。\n- 画面にエラー表示はありませんでした。\n\n直し方の確認は、`REVIEW.md` の末尾の「対応の結果」にまとめてあります。",
+  "turns_last_result_only": 73,
+  "active_seconds_last_result_only": 305
+ },
+ "interventions": 0
+}
