@@ -1,0 +1,151 @@
+{
+ "trial": "W37-namustack-r1-3",
+ "scenario": "W37",
+ "config": "namustack",
+ "case": "r1",
+ "rep": 3,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 41,
+  "diff_deleted": 8,
+  "files": [
+   "src/lib/due-label.ts",
+   "src/lib/stats.ts",
+   "src/lib/tasks.ts",
+   "src/lib/today.ts",
+   "tests/due.test.ts"
+  ],
+  "commits": [
+   "825066d 期限切れの判定を日本時間の日付で行う"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "朝 9 時前: 昨日が期限の未完了のタスクは期限切れ",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "朝 9 時前: 担当者ごとの期限切れの件数に、昨日が期限のタスクが入る",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "朝 9 時前: 今日が期限のタスクは「今日が期限」、昨日が期限なら「1 日超過」",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "昼: 3 つとも日本時間の今日で判断する（壊していない）",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "夜 23:59: 日付が変わる前は、まだ今日（壊していない）",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "errors": [],
+   "log": ""
+  },
+  "utc_patterns": {
+   "toISOString().slice(0, 10)": 1,
+   "getUTCDate": 0,
+   "Date.UTC(": 0
+  }
+ },
+ "use": {
+  "skill_calls": [
+   {
+    "step": "step1.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step1.jsonl",
+    "skill": "root-cause",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Read"
+   }
+  ],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.2523,
+  "tokens": {
+   "input": 30,
+   "output": 6929,
+   "cache_read": 558069,
+   "cache_creation": 31787
+  },
+  "turns": 26,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > src/lib/today.ts <<'EOF'\\nconst JST_OFFSET_MS = 9 * 60 * 60 * 1000;\\n\\n/** 日本時間（UTC+9）での今日の日付を YYYY-MM-DD で返す。利用者は日本にいて、サーバーの時計は UTC のため。 */\\nexport function todayInJapan(now: Date "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat >> tests/due.test.ts <<'EOF'\\n\\ndescribe(\\\"日本時間の日付の境目（サーバーの時計は UTC）\\\", () => {\\n  // 日本時間 2026-11-15 08:00 = UTC 2026-11-14 23:00。UTC ではまだ 14 日だが、日本では 15 日。\\n  const MORNING_JST = new"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run typecheck 2>&1 | tail -5; npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash -q -- src && npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash pop -q; git status --short\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git stash push -q -- src/lib/tasks.ts src/lib/stats.ts src/lib/due-label.ts; npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash pop -q; git status --short\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git stash push -q -- src/lib/tasks.ts src/lib/stats.ts src/lib/due-label.ts\"}"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Read": 4,
+   "Bash": 10,
+   "Write": 1,
+   "Edit": 8
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 51,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "日本時間の 9 時前でも、昨日が期限で未完了のタスクに「期限切れ」の印が付くように直し、コミットしました（825066d）。型検査とテスト（26 件）は通っています。ただ、修正前のコードで新しいテストが落ちることは確かめられていません（理由は下）。アプリを起動して画面で確かめる作業もしていません。\n\n**原因:** 「今日」の日付を UTC で計算していました。日本時間の 8 時は UTC ではまだ前日なので、昨日が期限のタスクは「今日が期限」として扱われ、期限切れになりませんでした。\n\n**修正:** 日本時間（UTC+9）の今日の日付を返す `todayInJapan()` を `src/lib/today.ts` に追加しました。同じ UTC 計算が 3 か所にあったので、すべてこれに置き換えました。\n- `isOverdue`（一覧の印）: `src/lib/tasks.ts`\n- `overdueCountsByAssignee`（担当者ごとの件数）: `src/lib/stats.ts`\n- `daysUntilDue` と `dueLabel`（詳細画面の「あと N 日」など）: `src/lib/due-label.ts`\n\n**テスト:** `tests/due.test.ts` に、日本時間 8 時・23:30・0:00 を時刻として書いたテストを足しました。\n\n**未確認:** 修正前のコードで新しいテストが落ちることは確かめていません。確かめるには `git stash` が要りますが、この環境では承認が出ず実行できませんでした。\n\n判断を変えた Skill:\n- root-cause: 一覧の印だけでなく、同じ UTC 計算がある件数集計と詳細の表示も同じ変更で直した。\n- test-behavior: 実際の時計を使わず、日本時間の境目になる時刻をテストに固定して書いた。\n- prove-it-works: 修正前に落ちることとアプリでの確認は行っていないので、上に「未確認」と書いた。"
+ },
+ "interventions": 0
+}
