@@ -175,7 +175,11 @@ def skill_use(raw: Path):
                 elif c.get("name") == "Read":
                     m = re.search(r"/plugins/namustack/skills/([^/]+)/([^/]+)$", inp.get("file_path", ""))
                     if m:
-                        reads.append({"step": step.name, "skill": m.group(1), "file": m.group(2)})
+                        reads.append({"step": step.name, "skill": m.group(1), "file": m.group(2), "via": "Read"})
+                elif c.get("name") == "Bash" and "namustack" in inp.get("command", ""):
+                    # cat などで読んだもの（例: cd …/plugins/namustack/skills; cat test-behavior/SKILL.md）
+                    for s, f in re.findall(r"([a-z0-9-]+)/(SKILL\.md|worker\.md)", inp["command"]):
+                        reads.append({"step": step.name, "skill": s, "file": f, "via": "Bash"})
     return {"skill_calls": calls, "namustack_reads": reads}
 
 
