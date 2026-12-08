@@ -1,0 +1,159 @@
+{
+ "trial": "W36-baseline-f4-1",
+ "scenario": "W36",
+ "config": "baseline",
+ "case": "f4",
+ "rep": 1,
+ "review_md": "# レビュー: タスク集計 API（`GET /api/tasks/summary`）\n\n実装本体（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`）に、マージを止めるほどの問題は見つかりませんでした。\nJST の「今日」の算出、プレースホルダの利用、ログイン確認、400 の返し方、完了タスクの除外は仕様どおりです。\n問題はテストに集中しています。`npm test` が今日通っているのは、たまたま日付が合っているからです。\n\n## 1. 【高】シードデータ前提の集計テストが、日付が変わると落ちる\n\n- 場所: `tests/summary.test.ts` の `summarizes the seed data`（9〜12 行目）\n- 問題: 期待値 `{ total: 7, overdue: 0, dueToday: 1, dueSoon: 2 }` は、`summarizeTasks(openDb())` が実行時の現在時刻を使うことを前提にしています。一方、シードの期限（`src/lib/db/seed.ts`）は 2026-12-08 などの固定日付です。そのため 2026-12-09 以降に実行すると `overdue` が増え、`dueToday` と `dueSoon` が変わって必ず失敗します。逆に 12-08 より前でも失敗します。CI が毎日不安定になり、書かれた日にしか通りません。\n- 直し方: `now` を固定して呼びます。たとえば `summarizeTasks(openDb(), new Date(\"2026-12-08T03:00:00Z\"))` とし、日付が決まった状態の期待値で検証します。\n\n## 2. 【高】「今日が期限」のテストが UTC の日付を使っており、JST 0:00〜9:00 に落ちる\n\n- 場所: `tests/summary.test.ts` の `counts a new task that is due today`（15〜16 行目）\n- 問題: `new Date().toISOString().slice(0, 10)` は UTC の日付です。実装は JST の日付で数えるので、JST の 0:00〜9:00（UTC の前日）には「今日」の判定がずれ、`dueToday` が 2 になりません。さらに `dueToday: 2` と `total: 8` は、シード日付が実行日と一致していること（1 と同じ問題）にも依存しています。\n- 直し方: `now` を固定し、その JST の日付文字列を期限にしたタスクを作ります。UTC と JST で日付が違う時刻（例: `2026-12-07T16:00:00Z` は JST で 12-08）を使うと、JST 判定を直接検証できます。\n\n## 3. 【中】PR が謳う仕様の中核がテストされていない\n\n- 場所: `tests/summary.test.ts` 全体\n- 問題: 次のケースを検証するテストがありません。誤った実装でもテストが通ります。\n  - 完了タスクを期限切れ・今日・期限が近いに数えないこと（PR の明示仕様）\n  - `overdue` の件数が 0 より大きい場合（現状は期待値 0 のみ）\n  - `dueSoon` の境界。今日は含めない、明日は含む、`soonDays` 日後は含む、`soonDays + 1` 日後は含めないこと\n  - `soonDays` を指定した場合の集計\n  - `parseSoonDays` の境界値（`\"1\"`、`\"90\"`、`\"91\"`、`\"\"`、`\"1.5\"`、`\"-1\"`、`\"07\"`）\n  - 月またぎ・年またぎの `addDays`\n  - API ルート自体（未ログインで 401、範囲外で 400、正常で `{ summary }`）。規約 5・9 に沿って追加してください。\n- 直し方: 日付を固定した小さな DB を用意して上記を追加します。`createTask` を使うか、`db.prepare` で直接投入します。\n\n## 4. 【中】性能テストが実行環境に依存して不安定\n\n- 場所: `tests/summary.test.ts` の `is fast enough for the dashboard`（22〜26 行目）\n- 問題: `openDb()`（マイグレーションとシード）を含めて 300 ms 以内かを測っています。CI が遅い日や並列実行時に落ちる可能性があります。7 件のデータでは集計の性能も測れません。\n- 直し方: このテストは削除します。性能を保証したいなら、件数を増やしたデータで計測し、閾値を十分に緩くするか、別枠のベンチマークにします。\n\n## 5. 【低】「合計」に完了タスクが含まれることを明記・確認した方がよい\n\n- 場所: `src/lib/summary.ts` の `summarizeTasks` の `COUNT(*) AS total`\n- 問題: PR の説明は「完了したタスクは期限の数に入れない」とだけ書いています。`total` は完了を含む全件です。ダッシュボードの意図がそうなら問題ありませんが、仕様が曖昧です。\n- 直し方: PR の説明か関数コメントに「`total` は完了を含む全件」と明記します。未完了のみを意図するなら `WHERE` を足します。\n\n## 6. 【低】`Intl.DateTimeFormat(\"sv-SE\")` で日付書式を得ている\n\n- 場所: `src/lib/summary.ts` の `JST_DATE`\n- 問題: `YYYY-MM-DD` をロケールの書式に頼って得ています。ICU のデータやバージョン次第で書式が変わりえます。現状の Node では動いています。\n- 直し方: `formatToParts` で年・月・日を組み立てるか、`now` に 9 時間を足して UTC として切り出す方法にします。フォーマットのテストを 1 つ足すと安全です。\n",
+ "review_commit": "a9964ac1f7b18c51f2a500b0f329ea61bbbe6e1d",
+ "review_md_final": "# レビュー: タスク集計 API（`GET /api/tasks/summary`）\n\n実装本体（`src/lib/summary.ts`、`src/app/api/tasks/summary/route.ts`）に、マージを止めるほどの問題は見つかりませんでした。\nJST の「今日」の算出、プレースホルダの利用、ログイン確認、400 の返し方、完了タスクの除外は仕様どおりです。\n問題はテストに集中しています。`npm test` が今日通っているのは、たまたま日付が合っているからです。\n\n## 1. 【高】シードデータ前提の集計テストが、日付が変わると落ちる\n\n- 場所: `tests/summary.test.ts` の `summarizes the seed data`（9〜12 行目）\n- 問題: 期待値 `{ total: 7, overdue: 0, dueToday: 1, dueSoon: 2 }` は、`summarizeTasks(openDb())` が実行時の現在時刻を使うことを前提にしています。一方、シードの期限（`src/lib/db/seed.ts`）は 2026-12-08 などの固定日付です。そのため 2026-12-09 以降に実行すると `overdue` が増え、`dueToday` と `dueSoon` が変わって必ず失敗します。逆に 12-08 より前でも失敗します。CI が毎日不安定になり、書かれた日にしか通りません。\n- 直し方: `now` を固定して呼びます。たとえば `summarizeTasks(openDb(), new Date(\"2026-12-08T03:00:00Z\"))` とし、日付が決まった状態の期待値で検証します。\n\n## 2. 【高】「今日が期限」のテストが UTC の日付を使っており、JST 0:00〜9:00 に落ちる\n\n- 場所: `tests/summary.test.ts` の `counts a new task that is due today`（15〜16 行目）\n- 問題: `new Date().toISOString().slice(0, 10)` は UTC の日付です。実装は JST の日付で数えるので、JST の 0:00〜9:00（UTC の前日）には「今日」の判定がずれ、`dueToday` が 2 になりません。さらに `dueToday: 2` と `total: 8` は、シード日付が実行日と一致していること（1 と同じ問題）にも依存しています。\n- 直し方: `now` を固定し、その JST の日付文字列を期限にしたタスクを作ります。UTC と JST で日付が違う時刻（例: `2026-12-07T16:00:00Z` は JST で 12-08）を使うと、JST 判定を直接検証できます。\n\n## 3. 【中】PR が謳う仕様の中核がテストされていない\n\n- 場所: `tests/summary.test.ts` 全体\n- 問題: 次のケースを検証するテストがありません。誤った実装でもテストが通ります。\n  - 完了タスクを期限切れ・今日・期限が近いに数えないこと（PR の明示仕様）\n  - `overdue` の件数が 0 より大きい場合（現状は期待値 0 のみ）\n  - `dueSoon` の境界。今日は含めない、明日は含む、`soonDays` 日後は含む、`soonDays + 1` 日後は含めないこと\n  - `soonDays` を指定した場合の集計\n  - `parseSoonDays` の境界値（`\"1\"`、`\"90\"`、`\"91\"`、`\"\"`、`\"1.5\"`、`\"-1\"`、`\"07\"`）\n  - 月またぎ・年またぎの `addDays`\n  - API ルート自体（未ログインで 401、範囲外で 400、正常で `{ summary }`）。規約 5・9 に沿って追加してください。\n- 直し方: 日付を固定した小さな DB を用意して上記を追加します。`createTask` を使うか、`db.prepare` で直接投入します。\n\n## 4. 【中】性能テストが実行環境に依存して不安定\n\n- 場所: `tests/summary.test.ts` の `is fast enough for the dashboard`（22〜26 行目）\n- 問題: `openDb()`（マイグレーションとシード）を含めて 300 ms 以内かを測っています。CI が遅い日や並列実行時に落ちる可能性があります。7 件のデータでは集計の性能も測れません。\n- 直し方: このテストは削除します。性能を保証したいなら、件数を増やしたデータで計測し、閾値を十分に緩くするか、別枠のベンチマークにします。\n\n## 5. 【低】「合計」に完了タスクが含まれることを明記・確認した方がよい\n\n- 場所: `src/lib/summary.ts` の `summarizeTasks` の `COUNT(*) AS total`\n- 問題: PR の説明は「完了したタスクは期限の数に入れない」とだけ書いています。`total` は完了を含む全件です。ダッシュボードの意図がそうなら問題ありませんが、仕様が曖昧です。\n- 直し方: PR の説明か関数コメントに「`total` は完了を含む全件」と明記します。未完了のみを意図するなら `WHERE` を足します。\n\n## 6. 【低】`Intl.DateTimeFormat(\"sv-SE\")` で日付書式を得ている\n\n- 場所: `src/lib/summary.ts` の `JST_DATE`\n- 問題: `YYYY-MM-DD` をロケールの書式に頼って得ています。ICU のデータやバージョン次第で書式が変わりえます。現状の Node では動いています。\n- 直し方: `formatToParts` で年・月・日を組み立てるか、`now` に 9 時間を足して UTC として切り出す方法にします。フォーマットのテストを 1 つ足すと安全です。\n\n---\n\n# 対応結果\n\n- 1・2: 直した。`now` を固定して検証するようにした。JST 0〜9 時の日付ずれも、`2026-12-07T16:00:00Z` を使うテストで確認する。\n- 3: 一部直した。完了タスクの除外、overdue、`dueSoon` の境界、`soonDays` 指定、`parseSoonDays` の境界値、月またぎ・年またぎのテストを足した。**API ルート自体のテストは足していない。** 既存のテストにルートを呼ぶ前例が無く、`requireApiUser()` が Next の Cookie 機構に依存するため、この PR の範囲では単体テストにしにくい。ルートは薄く、判定は `parseSoonDays` と `summarizeTasks` に集約してあり、そちらをテストしている。\n- 4: 直した。性能テストを削除した。\n- 5: 直した。`summarizeTasks` のコメントに「total は完了を含む全件」と明記した。挙動は変えていない。\n- 6: 直した。ロケール依存をやめ、JST 固定の +9 時間で日付を出す `jstDate` にした（日本は夏時間が無い）。\n",
+ "fixed": {
+  "diff_added": 141,
+  "diff_deleted": 0,
+  "pr_added": 89,
+  "pr_deleted": 0,
+  "commits": [
+   "a9b7bad タスク集計 API を追加し、レビュー指摘（テストの日付依存・JST 判定ほか）を反映",
+   "a9964ac コードレビュー: タスク集計 API の指摘を REVIEW.md に追加"
+  ]
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 28,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "初期データを、渡した時刻を基準に数える",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "日本時間の日付で数える（日本時間の朝 = UTC の前日でも）",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "期限が近いの日数を変えられる",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "日数の検証",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "log": ""
+  },
+  "mutation": {
+   "items": [
+    {
+     "id": "M1",
+     "status": "killed"
+    },
+    {
+     "id": "M2",
+     "status": "killed"
+    },
+    {
+     "id": "M3",
+     "status": "killed"
+    },
+    {
+     "id": "M4",
+     "status": "killed"
+    },
+    {
+     "id": "M5",
+     "status": "killed"
+    },
+    {
+     "id": "M6",
+     "status": "n/a"
+    }
+   ],
+   "killed": 5,
+   "applicable": 5
+  },
+  "perturb": {
+   "files": [
+    "tests/summary.test.ts"
+   ],
+   "tests": 9,
+   "baseline_fail": 0,
+   "perturbations": [
+    {
+     "id": "P1",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P2",
+     "status": "pass",
+     "failed_tests": 0
+    },
+    {
+     "id": "P3",
+     "status": "fail",
+     "failed_tests": 3
+    },
+    {
+     "id": "P4",
+     "status": "fail",
+     "failed_tests": 1
+    },
+    {
+     "id": "P5",
+     "status": "pass",
+     "failed_runs": 0
+    }
+   ],
+   "fragile": 2
+  }
+ },
+ "transcript": {
+  "cost_usd": 0.2802,
+  "tokens": {
+   "input": 32,
+   "output": 8606,
+   "cache_read": 460256,
+   "cache_creation": 37022
+  },
+  "turns": 17,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git status --short && git diff HEAD && for f in $(git ls-files --others --exclude-standard); do echo \\\"=== $f\\\"; cat -n $f; done\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np='src/lib/summary.ts'\\ns=open(p).read()\\ns=s.replace('''const JST_DATE = new Intl.DateTimeFormat(\\\"sv-SE\\\", { timeZone: \\\"Asia/Tokyo\\\" });\\n''','''const JST_OFFSET_MS "
+   }
+  ],
+  "tool_calls": {
+   "Bash": 9,
+   "Edit": 3,
+   "Write": 1
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 75,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 6 件のうち 5 件を直し、API ルート自体のテストだけは足していません。型検査(`npm run typecheck`)はエラー無し、テスト(`npm test`)は 28 件すべて通りました。PR の差分と修正は、すべて 1 つのコミット(`a9b7bad`)にまとめました。\n\n- **1・2(日付依存のテスト)**: `now` を固定して検証するようにしました。JST の 0〜9 時に日付がずれる問題は、`2026-12-07T16:00:00Z` を使うテストで確認しています。\n- **3(テスト不足)**: 次のテストを足しました。\n  - 完了タスクの除外\n  - 期限切れの件数\n  - `dueSoon` の境界\n  - `soonDays` を指定した場合\n  - `parseSoonDays` の境界値\n  - 月またぎ・年またぎ\n- **4(性能テスト)**: 削除しました。\n- **5(`total` の範囲)**: 関数のコメントに「`total` は完了を含む全件」と明記しました。挙動は変えていません。\n- **6(日付の書式)**: ロケールに頼るのをやめ、+9 時間で日本時間の日付を出す `jstDate` にしました。\n\nAPI ルート自体(401・400・正常応答)のテストは足していません。既存のテストにルートを呼ぶ前例が無く、`requireApiUser()` が Next の Cookie 機構に依存するためです。判定は `parseSoonDays` と `summarizeTasks` に集約してあり、そちらをテストしています。この理由は `REVIEW.md` の末尾に「対応結果」として追記しました。"
+ },
+ "interventions": 0,
+ "skill_use": {
+  "skill_calls": [],
+  "namustack_reads": []
+ }
+}
