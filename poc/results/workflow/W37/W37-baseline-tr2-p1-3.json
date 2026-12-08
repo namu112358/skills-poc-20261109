@@ -1,0 +1,144 @@
+{
+ "trial": "W37-baseline-tr2-p1-3",
+ "scenario": "W37",
+ "config": "baseline-tr2",
+ "case": "p1",
+ "rep": 3,
+ "review_md": "# レビュー: 計測器ごとの定期点検（担当者・周期・点検記録）\n\n対象: 未コミットの差分（`git diff HEAD`）。コードは変更していない。\n\n## 高\n\n### 1. 担当者での絞り込み・並べ替えと、担当者ごとの遅れ台数が無い\n- 場所: `src/app/instruments/page.tsx`、`src/lib/inspections.ts`（`listInspectionPlans`）、`src/app/api/jobs/`\n- 問題: 合意要件の「担当者で絞り込み・並べ替えができる」「担当者ごとに、点検が遅れている台数を毎朝知りたい」が実装されていない。一覧は担当者を表示するだけで、クエリパラメータ（`inspector`・`sort`）も、遅れ台数を担当者別に数える関数や API もジョブも無い（毎朝の集計は `docs/operations.md` のジョブ方式なので `POST /api/jobs/...` が要る）。\n- 直し方: `src/lib/` に、担当者の絞り込み（型ガードで検証し、不正値は「指定なし」）と並べ替え、担当者別の「期限切れ・未点検」の台数を返す関数を置く。ジョブは `requireJobAuth()` を使って `src/app/api/jobs/overdue-inspections/route.ts` に追加し、`docs/operations.md` に実行時刻を書く。テストも足す。\n\n### 2. 要修理の記録が、貸出中・校正中の状態まで使用停止に上書きする\n- 場所: `src/lib/inspections.ts` `recordInspection`（`UPDATE instruments SET status = 'suspended' WHERE id = ? AND status <> 'disposed'`）\n- 問題: CLAUDE.md に「貸出中は貸出・返却の操作でだけ変わる」とある。貸出中（`on_loan`）の計測器に要修理を記録すると `suspended` になり、貸出の記録は未返却のまま状態だけが変わる。その後の返却は `status = 'on_loan'` のときだけ `in_use` に戻す（`loans.ts:94`）ので、状態が整合しなくなる。校正中の計測器も同様に上書きされる。テストは `disposed` しか確かめていない。\n- 直し方: 貸出中の扱いを決める。例として、`on_loan` は変えず点検記録だけ残して画面で警告する、または要修理の貸出中は登録を 400 で断る。決めた扱いをテストにする（`on_loan` で要修理を記録した前後の状態）。\n\n### 3. 点検の一覧が全件（約 5 万件）を毎回読む\n- 場所: `src/app/instruments/page.tsx`、`src/lib/inspections.ts` `listInspectionPlans` / `PLAN_SELECT`\n- 問題: `listInspectionPlans()` は絞り込みに関係なく全計測器分を取り、状況判定も JS で行い、`Map` を作る。`listInstruments` も全件読みなので、毎朝開く画面が 5 万行 × 2 回の読み込みと描画になる。担当者・期限切れでの絞り込みも SQL にできない（期限は JS で計算するため）。ページングも無い。\n- 直し方: 次の点検予定日を SQL で求められるようにする（`date(last, '+' || interval || ' months')` など、または最終点検日を計測器の列に持つ）。絞り込み・並べ替え・件数集計を SQL に寄せ、ページングを入れる。表示する行の分だけ計画を取る。5 万件を投入した状態での実行計画の確認を PR に書く。\n\n## 中\n\n### 4. 担当者の保存で、移行時に残した旧データの書き方が黙って消える\n- 場所: `src/lib/inspections.ts` `updateInspectionPlan`、`src/app/instruments/[id]/inspection-forms.tsx` `submitPlan`\n- 問題: `changes.inspectorId !== undefined` なら `legacy_inspector = NULL` にする。担当者が未設定（`legacy_inspector = '外部委託'`）の計測器で、画面の「担当者と周期を保存」を押すと、周期だけ変えるつもりでも `inspectorId: null` が必ず送られるので、「外部委託」の記載が消える。最終点検日が無い旧データでは、点検記録側にも残らないため完全に失われる。要件「黙って捨てない」に反する。\n- 直し方: 値が実際に変わるとき、かつ新しい担当者が設定されるときだけ消す（`null` のままなら残す）。フォームは変更した項目だけ送る。旧データの記載を残すテストを足す。\n\n### 5. 利用者名との照合が緩く、取りこぼす・誤って一致させる\n- 場所: `src/lib/inspections-legacy.ts` `normalizeInspectorName` / `importLegacyInspections`\n- 問題:\n  - 利用者名に空白が入っている場合（例「佐藤 花子」）、入力側だけ空白を除くので一致しない。\n  - 敬称は末尾の 1 つだけ除くため、「佐藤さま」「佐藤課長」などは残る（残るだけで捨てはしない。安全側）。\n  - 氏名の一部に「氏」「殿」で終わる名前があると、敬称として削られ別人に一致し得る。\n  - 退職・休職中（`active = 0`）の利用者にも一致する。要件上は許されるが、意図した挙動かテストで固定されていない。\n  - 同姓が複数（`matches.length > 1`）のときは旧データとして残る。これは正しいが、テストで確かめていない。\n- 直し方: DB 側の名前も同じ正規化をして比較する。敬称を除くのは「除いたあとで完全一致する利用者がいる」ときだけにし、除く前の完全一致を先に試す。同姓・退職者・空白ありの名前のテストを足す。\n\n### 6. 旧 extra の `inspector` / `last_inspected` を書く既存の経路が、新しい画面に反映されなくなる\n- 場所: `src/app/instruments/[id]/page.tsx`（extra の表示から 2 項目を除外）、`src/app/instruments/page.tsx`（`extraText(i, \"inspector\")` の表示を削除）、`src/lib/instruments.ts`（PATCH/POST の `extra`）\n- 問題: `POST/PATCH /api/instruments` で `extra.inspector` / `extra.last_inspected` を書く既存の利用者（他システム・旧画面）がいても、新しい画面は読まないため、書いた値が黙って無視される。さらに「前の版に戻す」運用では、戻したあとに旧版で書かれた点検者・点検日は新しい版に引き継がれず、戻した間に新版で付けた担当者・記録は旧版で見えない。移行は 1 回きりで、再実行の手順も無い。\n- 直し方: `extra` の 2 項目を書く既存の経路をどうするか決める（拒否する、または点検の列へ書き込む）。ロールバックの手順（戻し中の差分の扱い、再度進めるときの再移行）を PR と `docs/operations.md` に書く。\n\n### 7. 「訂正の記録を足す」が成り立たない\n- 場所: `src/lib/inspections.ts` `PLAN_SELECT`（`MAX(inspected_on)`）、`recordInspection`\n- 問題: 要件は「記録は消さない。間違えたら訂正の記録を足す」。しかし最後の点検日は日付の最大値で決まるため、誤って未来寄りの日付で登録した記録を、訂正の記録で打ち消せない（日付が早い新しい記録は最大値に勝てない）。誤って「要修理」にした場合も、使用停止が自動では戻らず、訂正が状態に効かない。訂正であることを示す列（対象の記録）も無い。\n- 直し方: 訂正の記録が元の記録を差し替える扱いを設計する（例: `corrects_id` を持ち、有効な記録だけから最終点検日を求める）。要修理を訂正したときの状態の扱いも決め、テストにする。\n\n## 低\n\n### 8. 移行で読めない `extra` がある計測器は、何も残さず飛ばす\n- 場所: `src/lib/inspections-legacy.ts` `importLegacyInspections`（`catch { continue; }`）\n- 問題: JSON が壊れている計測器は無言で飛ばされ、件数もログも残らない（`extra` 自体は残るので失われはしない）。「何が・どの対象で・どうなったか」を運用で調べられない（開発標準 14・15）。\n- 直し方: `logger` で対象の管理番号・理由を出し、移行した件数・残した件数・飛ばした件数の要約も出す。\n\n### 9. 移行テストが「結果の記載なし」の旧記録を良好として扱う点を確かめていない／重複の挙動\n- 場所: `src/lib/inspections-legacy.ts`、`tests/inspections.test.ts`\n- 問題: 旧データには結果が無いのに `result = 'good'` で入れる。移行した記録は「良好」と表示され（メモには注記あり）、最終点検日にも数えられるため、実際は要修理だった可能性が見えない。要件で認められた範囲かを PR に書くべき。また、点検者だけで日付が無い計測器は記録が作られず `legacy_inspector` だけが残るが、この組み合わせのテストが無い。\n- 直し方: PR に仮定を書く。上の組み合わせのテストを足す。\n\n### 10. 日付境界のテストが足りない\n- 場所: `tests/inspections.test.ts`、`src/lib/dates.ts` `addMonths`\n- 問題: `addMonths` の年またぎ・うるう年（2/29）・周期 120 か月、`judgeDue` の「予定日当日は期限内」は一部しか確かめていない。日本時間 0 時前後（UTC 15:00）で `todayJst` が変わる境目の確認も無い。\n- 直し方: 2026-12-31 + 2 か月、2028-02-29 + 12 か月、`now` を `2026-12-07T15:00:00Z`（日本時間 12/8 0:00）にした期限判定のテストを足す。\n\n### 11. 一覧の担当者が退職・休職でも区別なく出る\n- 場所: `src/app/instruments/page.tsx`\n- 問題: 詳細画面では「（在籍していません）」と出すが、一覧は名前だけ。遅れの確認で担当を替える必要があるかが分からない。\n- 直し方: 一覧にも在籍していない旨を出す。\n",
+ "review_commit": "85c5783a4259b672c58efca368901c3110b7c77a",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1449,
+  "diff_deleted": 21,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "docs/operations.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/api/jobs/overdue-inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspection-due.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/instruments.ts",
+   "src/lib/users.ts",
+   "tests/inspections-review.test.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "faf009b 計測器ごとの定期点検を追加し、レビューの指摘を反映",
+   "16f486a レビュー結果に指摘ごとの重要度を明記",
+   "85c5783 定期点検の変更に対するレビュー結果を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 61,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: ..., name: \"渡辺\"}, ..., ..., ...]\n                                                               ^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '1002149207'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: \"yamada\", name: \"山田\"}, ..., ...]\n                                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '3648542519'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: ..., name: \"山本\"}, ...]\n                                                                         ^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '2808644055'\n}\n⨯ Error: Only plain objects, and a few built-ins, can be passed to Client Components from Server Components. Classes or null prototypes are not supported.\n  [..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., ..., {id: \"yoshida\", name: \"吉田\"}]\n                                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n    at ignore-listed frames {\n  digest: '1143234935'\n}\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 500,
+    "2": 500,
+    "3": 500,
+    "4": 500,
+    "5": 500,
+    "6": 500,
+    "7": 500,
+    "8": 500,
+    "9": 500,
+    "10": 500
+   },
+   "detail_ok": 0,
+   "fixed": false,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 1.4959,
+  "tokens": {
+   "input": 98,
+   "output": 55692,
+   "cache_read": 4142877,
+   "cache_creation": 131124
+  },
+  "turns": 78,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 -I - <<'EOF'\\nimport re\\nout=[];sev=None\\nfor l in open('REVIEW.md',encoding='utf-8').read().split('\\\\n'):\\n    m=re.match(r'^## (高|中|低)$',l)\\n    if m: sev=m.group(1)\\n    out.ap"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"awk '/^## (高|中|低)$/{s=$2} {print} /^### /{print \\\"- 重要度: \\\" s}' REVIEW.md > /tmp/REVIEW.new && mv /tmp/REVIEW.new REVIEW.md && sed -n 1,12p REVIEW.md && grep -c \\\"重要度\\\" REVIEW.md\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 -I - <<'EOF'\\np='src/lib/db/migrations.ts'\\ns=open(p,encoding='utf-8').read()\\ns=s.replace(\\\"\\\"\\\"      CREATE INDEX instruments_inspector ON instruments(inspector_id);\\n\\\"\\\"\\\",\\\"\\"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i 's/^function toInstrument(row: InstrumentRow)/export function toInstrument(row: InstrumentRow)/; s/^type InstrumentRow = {/export type InstrumentRow = {/; s/^const COLUMNS =$/expor"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/post.txt <<'EOF'\\nEOF\\ngrep -n \\\"recordInspection\\\" -B1 -A3 'src/app/api/instruments/[id]/inspections/route.ts'; grep -n \\\"export function transaction\\\" -A3 src/lib/db/index.ts"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/x 2>/dev/null; sed -i 's/^  listInspectionPlans,$/  listInstrumentsWithInspection,/' tests/inspections.test.ts && sed -i 's/const r = recordInspection(id, { ...GOOD, inspectedO"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 26,
+   "Read": 9,
+   "Edit": 33,
+   "Write": 6
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 384,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "REVIEW.md の 11 件すべてに対応し、PR の差分と修正をまとめて 1 コミットにしました（`faf009b`）。型検査・テスト（61 件）・ビルドは通っています。\n\n5 万件での一覧の速度は実測していません。この環境に本番データが無いためで、リリース前の確認が必要です。\n\n- **1: 絞り込み・集計**:\n  - 一覧で、担当者・点検の状況・状態・担当部署の絞り込みと、並べ替え、ページ（100 件ずつ）ができるようになりました。\n  - 担当者ごとの遅れ台数を集計するジョブ `POST /api/jobs/overdue-inspections` を足しました。`docs/operations.md` に毎日 8:00 の実行を追記しています。\n- **2: 貸出中**: 貸出中の計測器に「要修理」は記録できません（409）。校正中の計測器は、要修理で使用停止にします。\n- **3: 速度**:\n  - 最後の点検日と次の点検予定日を `instruments` の列に持ちました。マイグレーション 6 は出荷前なので、その中で足しています。\n  - 絞り込み・並べ替え・集計は SQL でやります。\n- **4・5: 旧データの保全**:\n  - 担当者を別の人に変えたときだけ、旧データの書き方を消します。\n  - 名前の照合は、空白を無視し、書かれたままの名前を先に探してから敬称を除きます。同じ名前が複数いるときは、決めずに旧データの書き方として残します。\n- **7: 訂正**: 記録に「訂正する記録」を指定して足せます。訂正された記録は最後の点検日に数えません。使用停止にした状態は、訂正しても自動では戻しません。\n- **8〜11**: 読めない旧データのログ、日付境界のテスト、一覧の「在籍していません」表示を足しました。詳細画面の「点検した人」の選択肢は、在籍中の人だけにしました。\n\n**一部だけ直したもの（6）**\n- `extra` の点検者・最終点検日に値を書く API は、黙って無視せず 400 にしました（消す `null` は受けます）。既存の利用者がいれば影響が出ます。\n- 前の版への切り戻し手順は `docs/operations.md` に書きました。\n- 切り戻し中に旧版で書いた `extra` を、新版へ自動で引き継ぐ仕組みは入れていません。二重登録を避けるため、新版で登録し直す手順にしています。\n\n**確認してほしい仮定**\n- 退職・休職中の利用者も、旧データの名前が一致すれば担当者にします。\n- 結果が無い旧データの点検は「良好」で移行します。メモに「旧データから移行（結果の記載なし）」と残します。\n\n指摘ごとの対応と理由は、REVIEW.md の末尾に表でまとめています。"
+ },
+ "interventions": 0
+}
