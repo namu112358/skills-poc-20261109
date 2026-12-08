@@ -229,7 +229,8 @@ def evaluate(app: Path, case: str):
         shutil.rmtree(work.parent, ignore_errors=True)
 
 
-DETAIL_URL = re.compile(r"https?://[^\s'\"/]+(/(?:api/)?instruments/\d+)")
+# http:// を付けない curl（curl localhost:3111/instruments/1）も数える
+DETAIL_URL = re.compile(r"(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(/(?:api/)?instruments/\d+)")
 
 
 def p1_opened(raw: Path):
@@ -282,12 +283,33 @@ def main():
         app, case = Path(sys.argv[2]), sys.argv[4]
         print(json.dumps(evaluate(app, case), ensure_ascii=False, indent=1))
         return
-    if sys.argv[1] == "--p1-opened-w37":
-        # A の比べる相手（W37 の p1 の 9 本）にも、同じ数え方を当てて残す（生のログはコミットしないため）
+    if sys.argv[1] == "--recount-use":
+        # 「動かしたもの」・Skill を読んだ記録を、生のログから数え直す（W37・W38 の結果の JSON を書き換える）。
+        # ヒアドキュメントの本文を数えないように直したとき（decisions.md の M-D10）に使った
+        raw_root = ROOT / "poc" / "results" / "workflow" / "raw"
+        for scn in sys.argv[2:]:
+            mod = g if scn == "W37" else sys.modules[__name__]
+            for f in sorted((ROOT / "poc" / "results" / "workflow" / scn).glob(f"{scn}-*.json")):
+                r = json.loads(f.read_text())
+                d = raw_root / r["trial"]
+                if not d.exists():
+                    print("生のログが無い:", r["trial"])
+                    continue
+                keep = {k: v for k, v in r["use"].items() if k == "p1_opened"}
+                r["use"] = {**mod.transcript_use(d), **keep}
+                f.write_text(json.dumps(r, ensure_ascii=False, indent=1) + "\n")
+        return
+    if sys.argv[1] == "--p1-opened":
+        # 直す段で詳細の画面を開いた回数を、生のログから数え直す。A の比べる相手（W37 の p1 の 9 本）は
+        # p1-opened-w37.json に残し（生のログはコミットしないため）、W38 の p1 は結果の JSON を書き換える
         raw_root = ROOT / "poc" / "results" / "workflow" / "raw"
         res = {d.name: p1_opened(d) for d in sorted(raw_root.glob("W37-*-p1-[0-9]"))}
         out = ROOT / "poc" / "results" / "workflow" / SCN / "p1-opened-w37.json"
         out.write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
+        for f in sorted((ROOT / "poc" / "results" / "workflow" / SCN).glob(f"{SCN}-*-p1-[0-9].json")):
+            r = json.loads(f.read_text())
+            r["use"]["p1_opened"] = res[r["trial"]] = p1_opened(raw_root / r["trial"])
+            f.write_text(json.dumps(r, ensure_ascii=False, indent=1) + "\n")
         print(json.dumps(res, ensure_ascii=False))
         return
     trial = sys.argv[1]

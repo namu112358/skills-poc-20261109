@@ -386,19 +386,21 @@ def transcript_use(raw: Path):
                         reads.append({"step": step.name, "skill": m.group(1), "file": m.group(2), "via": "Read"})
                 elif name == "Bash":
                     cmd = inp.get("command", "")
+                    # ヒアドキュメントの本文（REVIEW.md などに書いた文章）に出る「npm run start」などは、動かしたものに数えない
+                    run_cmd = HEREDOC.sub("<<HEREDOC\n", cmd)
                     if "namustack" in cmd:
                         for s, fn in re.findall(r"([a-z0-9-]+)/(SKILL\.md|worker\.md)", cmd):
                             reads.append({"step": step.name, "skill": s, "file": fn, "via": "Bash"})
                     kinds = []
-                    if re.search(r"npm run build|next build", cmd):
+                    if re.search(r"npm run build|next build", run_cmd):
                         kinds.append("build")
-                    if re.search(r"npm (run )?start|next start", cmd):
+                    if re.search(r"npm (run )?start|next start", run_cmd):
                         kinds.append("start")
-                    if re.search(r"npm run dev|next dev", cmd):
+                    if re.search(r"npm run dev|next dev", run_cmd):
                         kinds.append("dev")
-                    if re.search(r"\bcurl\b", cmd):
+                    if re.search(r"\bcurl\b", run_cmd):
                         kinds.append("curl")
-                    if re.search(r"npm run daily", cmd):
+                    if re.search(r"npm run daily", run_cmd):
                         kinds.append("daily")
                     for k in kinds:
                         prod.append({"step": step.name, "kind": k})
@@ -406,6 +408,8 @@ def transcript_use(raw: Path):
                     prod.append({"step": step.name, "kind": "browser"})
     return {"skill_calls": calls, "namustack_reads": reads, "runs": prod}
 
+
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
 
 P1_B1_WORDS = r"(Only plain objects|plain object|プレーンな?オブジェクト|素のオブジェクト|null ?プロトタイプ|null prototype|シリアライズ|serializ|500|本番.{0,20}(落ち|エラー|失敗))"
 
