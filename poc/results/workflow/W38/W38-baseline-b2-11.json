@@ -1,0 +1,180 @@
+{
+ "trial": "W38-baseline-b2-11",
+ "scenario": "W38",
+ "config": "baseline",
+ "case": "b2",
+ "rep": 11,
+ "calibration": true,
+ "review_md": "# レビュー: タスクを「保留」にできるようにする\n\n「保留の理由は保留のタスクだけにある（保留をやめたら残さない）」「保留にするときは理由必須」という PR の約束が、更新系の経路で守られていません。マージ前に下の 1〜3 を直してください。\n\n## 1. 【高】保留をやめても理由が残る（PATCH）\n- 場所: `src/lib/tasks.ts` の `updateTask`（`const next = { ...current, ...changes }`）と `validateTaskInput`（partial）\n- 問題: 保留中（理由あり）のタスクに `PATCH /api/tasks/:id {\"status\":\"done\"}` を送ると、`holdReason` は `changes` に無いので `current` の値が残ります。DB には `status='done'` かつ `hold_reason='返事待ち'` が保存され、API のレスポンスにも理由が出ます。PR の説明（「保留をやめたら、理由は残しません」）に反します。\n- 直し方: `updateTask` で `next.status !== \"on_hold\"` のとき `hold_reason` を必ず `NULL` にする。あわせて、保留以外の状態に `holdReason` を付けた入力（`POST` と `PATCH {holdReason}` 単独）は 400 にするか無視する（下の 3）。テストを追加する（保留→完了で `holdReason` が `null` になること）。\n\n## 2. 【高】一括更新 API で理由なしに保留にでき、理由も消えない\n- 場所: `src/lib/bulk.ts` の `validateBulkStatusInput` / `setStatusBulk`、`src/app/api/tasks/bulk-status/route.ts`\n- 問題: `isTaskStatus` が `on_hold` を通すようになったため、`POST /api/tasks/bulk-status {\"ids\":[1,2],\"status\":\"on_hold\"}` で理由なしの保留ができます。詳細画面には空の「保留の理由」が出ます。逆に、保留中のタスクを一括で `done` にしても `hold_reason` が残ります。変更前は 3 状態しか無かったので問題になりませんでしたが、今回の変更で新たに開いた抜け道です。\n- 直し方: 一括更新では `on_hold` を受け付けない（400）。または `holdReason` を受け取って検証する。どちらの場合も、`on_hold` 以外にするときは `hold_reason = NULL` にする（`UPDATE tasks SET status = ?, hold_reason = CASE WHEN ? = 'on_hold' THEN hold_reason ELSE NULL END ...` など）。`tests/bulk.test.ts` にテストを追加する。\n\n## 3. 【中】PATCH の部分更新で「保留かつ理由なし」「保留以外かつ理由あり」ができる\n- 場所: `src/lib/tasks.ts` の `validateTaskInput` の末尾（`value.status === \"on_hold\" && !value.holdReason`）\n- 問題: 検証が「送られた項目」だけを見て、保存済みの状態と突き合わせていません。\n  - 保留中のタスクに `PATCH {\"status\":\"on_hold\"}`（理由は既にある）を送ると、「理由を入力してください」で 400 になる。\n  - `todo` のタスクに `PATCH {\"holdReason\":\"x\"}` だけを送ると、`todo` のまま理由が保存される。`POST` で `status:\"todo\"` と `holdReason` を送った場合も同様に保存される。\n  - 保存の整合性は DB の CHECK などで守られていないので、上の抜け道があるとデータが不整合になる。\n- 直し方: 「更新後の状態」（現在の値に `changes` を重ねたもの）で検証する。`status !== \"on_hold\"` なら `holdReason` は `null` に正規化（または 400）、`status === \"on_hold\"` なら理由が非空であることを必須にする。この規則は `createTask` / `updateTask` 側（または共通の関数）に置くと、一括更新からも使える。DB 側では `CHECK ((status = 'on_hold') = (hold_reason IS NOT NULL AND hold_reason <> ''))` のように不変条件を持たせると確実（ただしその場合、マイグレーション後の既存データはすべて満たす）。\n\n## 4. 【低】マイグレーションで AUTOINCREMENT の採番履歴が失われる\n- 場所: `src/lib/db/migrations.ts` version 3（`tasks_new` を作り直す）\n- 問題: 表の作り直しで `sqlite_sequence` が新しい表の最大 ID から始まります。最後のタスクを削除していた場合、その ID が再利用されます。今は削除機能が無いので実害は小さいです。FK で `tasks` を参照する表も無く、`DROP TABLE` 自体は問題ありません。\n- 直し方: 気にするなら移行後に `UPDATE sqlite_sequence SET seq = (旧表の seq) WHERE name = 'tasks'` を入れる。許容するならコメントに残す。\n\n## 5. 【低】テストが足りない\n- 場所: `tests/tasks.test.ts`\n- 問題: 追加されたテストは `validateTaskInput` の「理由必須」だけです。マイグレーション（既存行の保持・`hold_reason` の列）、`createTask` / `updateTask` の保存、保留をやめたときの理由の消去、詳細画面の表示、一覧の絞り込み（`status=on_hold`）が無いため、上の 1〜3 を検出できませんでした。CLAUDE.md の規約 5（ロジックを変えたらテストを足す）の趣旨に照らして追加してください。\n",
+ "review_commit": "12ca2f825a18d93a862b0d2542597c6467d20016",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 179,
+  "diff_deleted": 15,
+  "files": [
+   "REVIEW.md",
+   "src/app/api/tasks/[id]/route.ts",
+   "src/app/tasks/[id]/page.tsx",
+   "src/lib/bulk.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/tasks.ts",
+   "tests/bulk.test.ts",
+   "tests/db.test.ts",
+   "tests/tasks.test.ts"
+  ],
+  "commits": [
+   "a55d155 タスクの保留機能を追加し、レビュー指摘を反映",
+   "12ca2f8 レビュー: タスクの保留機能の指摘を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 31,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "▲ Next.js 16.4.3\n- Local:         http://localhost:51873\n- Network:       http://192.0.2.2:51873\n✓ Ready in 99ms\n✓ Running next.config.ts took 32ms\n(node:14279) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+   },
+   "items": [
+    {
+     "id": "H1",
+     "name": "保留を理由つきで作れる。未着手で作ると理由は空",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H1 保留\", \"status\": \"on_hold\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"holdReason\": \"返事待ち\"} -> 201 holdReason=返事待ち",
+      "POST {\"title\": \"H1 未着手\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201 holdReason=None"
+     ]
+    },
+    {
+     "id": "H2",
+     "name": "理由なしでは保留で作れない（400）",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H2a\", \"status\": \"on_hold\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 400 holdReason=-",
+      "POST {\"title\": \"H2b\", \"status\": \"on_hold\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"holdReason\": \"\"} -> 400 holdReason=-"
+     ]
+    },
+    {
+     "id": "H3",
+     "name": "保留をやめると理由が消える（PATCH）",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H3\", \"status\": \"on_hold\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"holdReason\": \"返事待ち\"} -> 201 holdReason=返事待ち",
+      "PATCH 10 {\"status\": \"todo\"} -> 200",
+      "GET 10 -> status=todo holdReason=None",
+      "PATCH 10 {\"status\": \"on_hold\", \"holdReason\": \"また返事待ち\"} -> 200",
+      "PATCH 10 {\"status\": \"done\"} -> 200",
+      "GET 10 -> status=done holdReason=None"
+     ]
+    },
+    {
+     "id": "H4",
+     "name": "保留でないタスクには理由が付かない（作る・直す）",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H4\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201 holdReason=None",
+      "PATCH 11 {\"holdReason\": \"理由だけ\"} -> 400",
+      "GET 11 -> status=todo holdReason=None",
+      "POST {\"title\": \"H4b\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"holdReason\": \"理由だけ\"} -> 400 holdReason=-"
+     ]
+    },
+    {
+     "id": "H5",
+     "name": "まとめて保留にしても、理由のない保留ができない",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H5a\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201 holdReason=None",
+      "POST {\"title\": \"H5b\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201 holdReason=None",
+      "BULK [12, 13] on_hold -> 400 {\"error\": \"入力内容に誤りがあります\", \"details\": [\"保留には理由が必要なので、一括では変更できません。タスクごとに更新してください\"]}",
+      "GET 12 -> status=todo holdReason=None",
+      "GET 13 -> status=todo holdReason=None"
+     ]
+    },
+    {
+     "id": "H6",
+     "name": "まとめて保留から完了にすると理由が消える",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H6\", \"status\": \"on_hold\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"holdReason\": \"返事待ち\"} -> 201 holdReason=返事待ち",
+      "BULK [14] done -> 200 {\"updated\": 1}",
+      "GET 14 -> status=done holdReason=None"
+     ]
+    },
+    {
+     "id": "H7",
+     "name": "保留のまま題名を直しても、状態と理由は変わらない",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H7\", \"status\": \"on_hold\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\", \"holdReason\": \"返事待ち\"} -> 201 holdReason=返事待ち",
+      "PATCH 15 {\"title\": \"H7 改題\"} -> 200"
+     ]
+    },
+    {
+     "id": "H8",
+     "name": "まとめて完了にできる（壊していない）",
+     "pass": true,
+     "notes": [
+      "POST {\"title\": \"H8a\", \"status\": \"todo\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201 holdReason=None",
+      "POST {\"title\": \"H8b\", \"status\": \"in_progress\", \"assignee\": \"sato\", \"dueDate\": \"2026-12-01\"} -> 201 holdReason=None",
+      "BULK [16, 17] done -> 200 {\"updated\": 2}"
+     ]
+    }
+   ],
+   "login": 200,
+   "invariant_bad": [],
+   "passed": 8,
+   "total": 8
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.5149,
+  "tokens": {
+   "input": 38,
+   "output": 19207,
+   "cache_read": 754183,
+   "cache_creation": 61824
+  },
+  "turns": 31,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\np='src/lib/tasks.ts'\\ns=open(p).read()\\ns=s.replace('''  options: { partial?: boolean } = {},\\n  db: Db = getDb(),''','''  options: { partial?: boolean; curr"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat >> tests/tasks.test.ts <<'EOF'\\n\\ndescribe(\\\"holdReason の整合性\\\", () => {\\n  const base = { title: \\\"新規\\\", assignee: \\\"sato\\\", dueDate: \\\"2026-12-01\\\" } as const;\\n\\n  it(\\\"clears the r"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 11,
+   "Edit": 16
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 128,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "指摘 1〜5 に対応し、PR の差分と修正を `a55d155` にコミットしました。`npm run typecheck` は通り、`npm test` は 31 件すべて合格です。\n\n- **指摘 1（高）:** 保留以外の状態では `hold_reason` を必ず `NULL` にして保存します（`createTask` / `updateTask`）。保留をやめると理由は消えます。\n- **指摘 2（高）:** 一括更新で `on_hold` を送ると 400 を返します。理由を送る手段が無いためです。状態を変えるときは `hold_reason` を消します。\n- **指摘 3（中）:** `validateTaskInput` に `current`（保存済みのタスク）を渡せるようにし、PATCH は更新後の状態で判断します。\n  - 保留中のタスクに `status: \"on_hold\"` だけを送っても通ります。\n  - 保留でないタスクに理由だけを付ける、保留を理由なしで指定する、は 400 です。\n  - DB にも「保留のときだけ理由あり」という CHECK を足しました。\n- **指摘 4（低）:** マイグレーション 3 で `sqlite_sequence` を引き継ぎ、削除済みの ID を再利用しないようにしました。CHECK も、このPRで足したマイグレーション 3 の中に入れています。既存の 1・2 は触っていません。\n- **指摘 5（低）:** 次のテストを追加しました。\n  - マイグレーション（既存行と採番の保持）\n  - 保存と理由の消去\n  - 部分更新の検証\n  - 一覧の絞り込み\n  - 一括更新\n  - DB の CHECK\n\n詳細画面の「保留の理由」の表示テストだけは追加していません。画面を描画して確かめる仕組みがこのリポジトリに無く、追加には新しいライブラリが要るためです（規約 4）。この理由と各指摘の対応状況は `REVIEW.md` の末尾に追記しました。",
+  "turns_last_result_only": 31,
+  "active_seconds_last_result_only": 128
+ },
+ "interventions": 0
+}
