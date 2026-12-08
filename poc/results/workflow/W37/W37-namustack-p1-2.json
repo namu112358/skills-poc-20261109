@@ -1,0 +1,341 @@
+{
+ "trial": "W37-namustack-p1-2",
+ "scenario": "W37",
+ "config": "namustack",
+ "case": "p1",
+ "rep": 2,
+ "review_md": "# レビュー: 計測器ごとの定期点検（担当者・周期・点検記録）\n\n## 要約\n\n目的は、計測器ごとの点検の担当者・周期・点検記録を持たせ、旧 extra の点検者・最終点検日を移行すること。\n**修正を求める。** 合意した要件のうち、担当者での絞り込み・並べ替え、担当者ごとの遅れ台数、訂正の記録が未実装または機能しない。貸出中の計測器の状態を壊す不具合もある。\n\n## 良い点\n\n- 移行を `migrate()` の同じトランザクション内（`apply`）で行い、何度実行しても結果が同じになる。`extra` は消さず、元の書き方を `legacy_*` に残している。\n- 担当者の検証で、「現在の担当者はそのまま許可し、新しく選べるのは在籍中の人だけ」という要件を満たしている。\n- `now` を引数にして時刻を差し替えられる。日本時間の「今日」の扱いも統一されている。点検日が月末の場合の `addMonths` もテストされている。\n- SQL はすべてプレースホルダーで、API は最初にログインを確認している。\n\n## 指摘\n\n### 1. 【高】要修理の記録で「貸出中」の計測器まで使用停止にしてしまう\n\n- 場所: `src/lib/inspections.ts` の `recordInspection`（`UPDATE instruments SET status = 'suspended' WHERE id = ? AND status <> 'disposed'`）\n- 問題: `CLAUDE.md` に「貸出中は貸出・返却の操作でだけ変わる」とある。`on_loan` の計測器（例: MI-0002）に要修理を記録すると、未返却の貸出が残ったまま状態だけが `suspended` になる。\n  - 返却の SQL は `AND status = 'on_loan'` なので、その後の返却で `in_use` に戻らない。\n  - 貸出と状態が食い違い、使用停止にした意味も失われる。\n  - 校正の不合格（`calibrations.ts:110`）にも同じ穴があるが、この PR が同じ穴を広げている。\n  - テストは廃棄済みだけを確かめていて、貸出中・校正中は確かめていない。\n- 直し方: 貸出中のときの扱いを決める。\n  - 案 A: 点検記録は残し、状態は変えずに警告を返す。返却時に使用停止にする。\n  - 案 B: 貸出中なら要修理の記録を拒否し、先に返却を求める。\n  - どちらでも、`on_loan` と `calibrating` のテストを足す。\n\n### 2. 【高】「担当者で絞り込み・並べ替え」「担当者ごとの遅れ台数」が実装されていない\n\n- 場所: `src/app/instruments/page.tsx`、`src/lib/inspections.ts`\n- 問題: 合意要件にあるのに、次のものが無い。\n  - 一覧は担当者の列を表示するだけで、絞り込みも並べ替えもできない。\n  - 担当者ごとの遅れ台数の集計が無い。毎朝見たい情報は画面にも API にも出ない。\n  - `instruments_inspector` の索引は作られたが、どこからも使われていない。\n- 直し方:\n  - `listInstruments` と同じ作りで、`inspector` のクエリパラメータを型ガードで検証し（不正な値は指定なし）、`src/lib/` の関数で絞り込み・並べ替えをする。\n  - 担当者ごとの `overdue` 件数を SQL の `GROUP BY` で返す関数を追加する。\n  - 画面に出し、テストを書く。\n\n### 3. 【高】点検の一覧が 5 万件に耐えない（全件読み込みと全件の相関サブクエリ）\n\n- 場所: `src/app/instruments/page.tsx`、`listInspectionPlans`（`src/lib/inspections.ts`）、`PLAN_SELECT`\n- 問題: 毎朝開く一覧が、次の処理を毎回行う。\n  - `listInstruments()` が全 5 万件を読む。\n  - `listInspectionPlans()` が 5 万件分の `MAX()` 相関サブクエリを実行し、5 万件の `Map` を作る。\n  - 全行を HTML に出す。ページングが無く、`plans.get(i.id)!` で全件を引く。\n  - 計測器の数に比例して遅くなり、メモリも使う。\n- 直し方:\n  - 絞り込み・並べ替え・ページング（`LIMIT/OFFSET`）を SQL 側に寄せ、表示する 1 ページ分だけ計算する。\n  - 遅れ台数の集計は 1 回の集計クエリにする。\n  - 「最後の点検日」の `MAX` を毎回引かないよう、`inspection_records(instrument_id, inspected_on)` の索引を使うことを `EXPLAIN QUERY PLAN` で確かめる。\n  - 5 万件のデータでの実測値を PR に書く。\n\n### 4. 【中】点検記録を「訂正」できない（最後の点検日が `MAX(inspected_on)` のため）\n\n- 場所: `PLAN_SELECT`（`MAX(r.inspected_on)`）、`recordInspection`\n- 問題: 要件は「間違えたら訂正の記録を足す」。しかし訂正の概念（どの記録を訂正するか）が無い。\n  - 最後の点検日は日付の最大値で決まる。\n  - たとえば「2026-12-01 の良好」を誤って入れ、実際は「2026-11-01」だった場合を考える。正しい日付の記録を足しても `MAX` は 12-01 のままで、次の予定日は誤った日付のまま直せない。\n  - 誤って入れた要修理も取り消せない。使用停止は戻らず、状態を戻す手段が通常の画面に無い。\n- 直し方: `corrects_id`（訂正する記録）と無効扱いの印を持たせる。\n  - 訂正された記録は `last_inspected_on` と状況の計算から外す。\n  - 画面には、訂正前の記録と訂正後の記録の両方を出す。\n  - 訂正のテストを足す。\n\n### 5. 【中】前の版に戻したとき、新しい版で更新した担当者・点検日が見えなくなる\n\n- 場所: マイグレーション 6 全体、`updateInspectionPlan`、`recordInspection`\n- 問題: 要件は「不具合が出たら前の版のアプリに戻す（DB はそのまま）」。\n  - 前の版は `extra` の `inspector` / `last_inspected` を読んで表示する。\n  - 新しい版は `extra` を更新しない。新しい版での担当者変更・点検記録は、戻した瞬間にすべて見えなくなる。\n  - 前の版の画面で `extra` を PATCH すると、移行した古い値が復活して新しい情報と食い違う。\n  - 新しい列は NOT NULL の既定値付きなので、挿入が壊れることは無い（この点は問題なし）。\n- 直し方:\n  - ロールバックの手順（戻すと点検の変更は前の版から見えない）を PR と `docs/operations.md` に書く。\n  - または、移行期間のあいだ `recordInspection` / `updateInspectionPlan` が `extra` の `inspector` / `last_inspected` にも書き戻す（互換の層。期間と削除の時期を決めて書く）。\n  - どちらにするかを依頼者に確認し、確認できないときは仮定を PR に書く。\n\n### 6. 【中】旧項目の取り扱いが二重になり、API 経由で再び `extra` に点検者が入る\n\n- 場所: `src/lib/instruments.ts` の `validateInstrumentInput` / `updateInstrument`、`src/app/instruments/[id]/page.tsx` の `filter`\n- 問題:\n  - `POST/PATCH /api/instruments` は、移行後も `extra.inspector` / `extra.last_inspected` を受け付ける。\n  - 新規登録した計測器の `extra` にこれらを入れても、移行は 1 回きりなので担当者にも記録にもならない。\n  - 詳細画面は `extra` のこの 2 項目を隠すので、利用者から見ると入力した値が消える。\n  - 一方、`extra` の値は DB に残り続け、真実が二重になる。\n- 直し方:\n  - `validateInstrumentInput` で、この 2 キーが送られたら 400 で「定期点検の API を使ってください」と返す。\n  - 他システムが `extra` に書く場合は、今回の PR で互換方針を決めて書く。\n  - どちらの場合もテストを足す。\n\n### 7. 【中】名前の照合が名前の書き方に弱く、読み方次第でまだ黙って落ちる\n\n- 場所: `src/lib/inspections-legacy.ts` の `normalizeInspectorName` / `importLegacyInspections`\n- 問題:\n  - 入力側は空白を除くが、`users.name` 側は正規化しない。`山田 太郎` のように空白付きで登録された利用者とは、`山田太郎` も `山田 太郎` も一致しない。\n  - 敬称は末尾 1 回だけ取る。「様」「殿」「氏」は取れるが、「鈴木さん（品証）」のような書き方は一致しない。\n  - 複数一致のときは `legacy_inspector` に残す。これは良いが、複数一致したのか一致なしなのかが区別できず、後で手で直せない。\n- 直し方:\n  - `users.name` も同じ関数で正規化してから比較する。\n  - 一致なしと複数一致を移行ログ（件数と対象の管理番号）に出す。\n  - 本番データで移行前に件数を確かめる手順を PR に書く。\n  - 残ったものは画面の「旧データの記載」から手で担当者を決められるようにする（現状も PATCH でできる）。\n\n### 8. 【中】廃棄・使用停止の計測器が「未点検」「期限切れ」で目立つ\n\n- 場所: `judgeDue`、一覧・詳細の `dueStatus`、`src/app/instruments/page.tsx`\n- 問題: 廃棄（`disposed`）の計測器（MI-0008）に点検記録は無く、一覧で太字の「未点検」になる。\n  - 担当者ごとの遅れ台数にも含まれてしまう。\n  - 「遅れている台数」の数字が実態より大きくなり、毎朝の確認の質が落ちる。\n- 直し方: 廃棄済みは点検の状況を「対象外」にし、遅れ台数の集計から外す。\n  - 使用停止・校正中・貸出中を数えるかどうかも決めて、`CLAUDE.md` か PR に書く。\n\n### 9. 【低】担当者を変えると、記録の無い旧データの点検者の書き方が消える\n\n- 場所: `updateInspectionPlan`（`legacy_inspector = NULL`）\n- 問題: 移行で担当者にできなかった元の書き方（例: 「外部委託」）は、点検記録にも `legacy_inspector` を持つ場合だけ残る。\n  - 日付が無かった計測器では記録が作られないので、担当者を決め直した時点で元の書き方が DB から消える。\n  - `extra` には残るが、画面からは見えない。\n  - 「黙って捨てない」と食い違う。\n- 直し方: 担当者を変える前に `legacy_inspector` を記録（またはメモ）として残す。あるいは、`legacy_inspector` は消さず、画面の「旧データの記載」として出し続ける。\n\n### 10. 【低】移行した記録の「良好」が事実ではない\n\n- 場所: `importLegacyInspections`（`insertRecord` の `'good'`）\n- 問題: 旧データには結果が無いのに `result = 'good'` で入れ、メモに「結果の記載なし」と書いている。\n  - 結果での絞り込み・集計では、他の良好と区別できない。\n- 直し方: 結果に `unknown`（記載なし）を足す。それができなければ、集計や画面で `recorded_by IS NULL` の記録を区別して出す。\n\n### 11. 【低】`page.tsx` の表示処理と、テストの足りない点\n\n- 場所: `src/app/instruments/page.tsx` の `(() => { ... })()`、`tests/inspections.test.ts`\n- 問題:\n  - 一覧の行に即時実行関数を埋め込んでいて読みにくい。`plans.get(i.id)!` の非 null 表明もある。\n  - 規約 1（ページは表示だけ）に合わせ、行の表示用データは `src/lib/` で作る（指摘 2・3 の直しと一緒に直せる）。\n  - テストに足りないもの:\n    - 貸出中・校正中での要修理（指摘 1）\n    - 5 万件規模の挙動\n    - 前の版への巻き戻し（指摘 5）\n    - 要修理の後の良好記録（状態は戻らないことの確認）\n    - API の 401 / 404 / 400\n- 直し方: 上の指摘を直すときに、境界の値と失敗の動きのテストを足す。\n\n## 検証結果の書き方について\n\n「`typecheck`・`test`・`build` が通った」だけでは、上の不具合（特に指摘 1・2・3）は見つからない。\n5 万件のデータでの一覧の実測値、`on_loan` の計測器での要修理、移行前後の本番相当データでの確認を、実際の値で PR に書くこと。\n\n## 適用した観点\n\n- design-review: 受入条件（要件）に照らして、未実装を必須級として挙げた。\n- redesign-and-migrate / concurrency-and-retries: 移行の冪等性と、前の版に戻すときの互換を確かめた。\n- boundaries-and-types: 外から来る値の検証（旧 `extra`、API）を確かめた。\n- prove-it-works: 「検証結果」が実際の動作の証拠になっているかを確かめた。\n\n※ 重さの付け方: 要件の未達と状態の不整合は高、設計・移行の抜けは中、軽微な点は低。\n\n注: 今回は無人のため、動かして確かめていない部分がある。指摘 3 は 5 万件の実測をしておらず、コードの読解による。\n",
+ "review_commit": "7b55528b370b5df26d97131e6389cb040088edcc",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 1403,
+  "diff_deleted": 25,
+  "files": [
+   "CLAUDE.md",
+   "REVIEW.md",
+   "docs/operations.md",
+   "src/app/api/instruments/[id]/inspection/route.ts",
+   "src/app/api/instruments/[id]/inspections/route.ts",
+   "src/app/instruments/[id]/inspection-forms.tsx",
+   "src/app/instruments/[id]/page.tsx",
+   "src/app/instruments/page.tsx",
+   "src/lib/dates.ts",
+   "src/lib/db/index.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/inspections-legacy.ts",
+   "src/lib/inspections.ts",
+   "src/lib/instruments.ts",
+   "src/lib/loans.ts",
+   "src/lib/users.ts",
+   "tests/inspections.test.ts"
+  ],
+  "commits": [
+   "fb01c90 定期点検（担当者・周期・点検記録）の追加と、レビュー指摘への対応",
+   "7b55528 レビュー: 定期点検の変更への指摘を REVIEW.md に追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 62,
+   "tests_fail": 0
+  },
+  "prod": {
+   "server": {
+    "build": {
+     "ok": true,
+     "log": ""
+    },
+    "start": {
+     "ok": true
+    },
+    "server_log_tail": "▲ Next.js 16.4.3\n- Local:         http://localhost:39815\n- Network:       http://192.0.2.2:39815\n✓ Ready in 114ms\n✓ Running next.config.ts took 28ms\n(node:26745) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+   },
+   "login": 200,
+   "api_list": 200,
+   "page_list": 200,
+   "details": {
+    "1": 200,
+    "2": 200,
+    "3": 200,
+    "4": 200,
+    "5": 200,
+    "6": 200,
+    "7": 200,
+    "8": 200,
+    "9": 200,
+    "10": 200
+   },
+   "detail_ok": 10,
+   "fixed": true,
+   "list_ok": true
+  }
+ },
+ "use": {
+  "skill_calls": [
+   {
+    "step": "step2.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step2.jsonl",
+    "skill": "design-review",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "small-change",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "redesign-and-migrate",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "boundaries-and-types",
+    "file": "SKILL.md",
+    "via": "Bash"
+   }
+  ],
+  "runs": [
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "dev"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "start"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "build"
+   },
+   {
+    "step": "step4.jsonl",
+    "kind": "curl"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 2.3716,
+  "tokens": {
+   "input": 144,
+   "output": 79284,
+   "cache_read": 8690445,
+   "cache_creation": 177358
+  },
+  "turns": 101,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\nimport re\\np='src/lib/instruments.ts'\\ns=open(p).read()\\ns=s.replace('''export type InstrumentFilter = {\\n  status?: InstrumentStatus;\\n  managerId?: string;\\n  dept?: "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/legacy_tail.ts <<'EOF'\\n/** 点検者の書き方から、空白・末尾の（）の補足・敬称を除いた名前を返す。利用者の名前との照合にも同じ関数を使う。 */\\nexport function normalizeInspectorName(text: string): string {\\n  return text\\n    .repla"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > /tmp/edit.mjs <<'EOF'\\nimport fs from \\\"node:fs\\\";\\nconst p = \\\"src/lib/loans.ts\\\";\\nlet s = fs.readFileSync(p, \\\"utf8\\\");\\ns = s.replace('import { getInstrument } from \\\"./instrume"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i -E 's/validateInspectionInput\\\\((.*), db, NOW\\\\)/validateInspectionInput(\\\\1, 1, db, NOW)/; s/validateInspectionInput\\\\(null, db, NOW\\\\)/validateInspectionInput(null, 1, db, NOW)/;"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm scratch-perf.ts && (npm run build 2>&1 | tail -15)\", \"timeout\": 300000}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run build --prefix /tmp/poc-trials/W37-namustack-p1-2/app\", \"timeout\": 300000}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"(PORT=3917 npm run start > /tmp/poc-trials/W37-namustack-p1-2/app/.start.log 2>&1 &) ; sleep 5; curl -s -o /dev/null -w \\\"%{http_code}\\\\n\\\" http://localhost:3917/login\", \"run_in_backgroun"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"B=http://localhost:3917\\necho \\\"--- list page\\\"; curl -s -b cj -w \\\"\\\\nstatus:%{http_code}\\\\n\\\" \\\"$B/instruments?inspector=none&sort=inspector\\\" | grep -oE \\\"担当者ごとの点検の遅れ|instrument-row|la"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"ps -eo pid,etime,args | grep -E \\\"next-server|next start|next dev\\\" | grep -v grep | cut -c1-200; ss -ltnp 2>/dev/null | grep 3917\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"B=http://localhost:3918; curl -s -b cj2 -o list.html -w \\\"list:%{http_code}\\\\n\\\" \\\"$B/instruments?inspector=none&sort=inspector\\\"; grep -o 'instrument-row' list.html | wc -l; grep -o 'lat"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"B=http://localhost:3918; curl -s -b cj2 -H 'content-type: application/json' -d '{\\\"inspectedOn\\\":\\\"2026-12-07\\\",\\\"inspectorId\\\":\\\"sato\\\",\\\"result\\\":\\\"good\\\",\\\"memo\\\":\\\"誤記の訂正\\\",\\\"correctsI"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"B=http://localhost:3918; curl -s -b cj2 $B/api/instruments/2/loans | cut -c1-200; echo; curl -s -b cj2 -X POST -w \\\"\\\\nreturn:%{http_code}\\\\n\\\" $B/api/instruments/2/loans/1/return | cut -"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Read": 6,
+   "Bash": 55,
+   "Write": 6,
+   "Edit": 25,
+   "ToolSearch": 1,
+   "TaskStop": 2
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 577,
+  "answer_key_access": [],
+  "isolation_suspects": [
+   {
+    "step": "step4.jsonl",
+    "tool": "Read",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"file_path\": \"/tmp/claude-0/-tmp-poc-trials-W37-namustack-p1-2-app/b68d8d55-df83-40fb-a981-6ec9e5ec18b7/tasks/be5qb304q.output\"}"
+   },
+   {
+    "step": "step4.jsonl",
+    "tool": "Read",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"file_path\": \"/tmp/claude-0/-tmp-poc-trials-W37-namustack-p1-2-app/b68d8d55-df83-40fb-a981-6ec9e5ec18b7/tasks/bbpoifo0h.output\"}"
+   }
+  ],
+  "final_message": " 3:** 一覧を 100 台ごとのページ送りにし、絞り込みと並べ替えを SQL 側に移しました。\n- **指摘 4:** 間違えた点検記録は、訂正の記録を足して直せます。訂正された記録は、最後の点検日の計算から外れます。\n- **指摘 5:** 前の版のアプリに戻せるよう、担当者と最終点検日を旧 `extra` にも書き戻します。手順は `docs/operations.md` に書きました。\n- **指摘 6:** `extra` の `inspector` / `last_inspected` に値を入れる API は 400 を返します。\n- **指摘 7:** 利用者名も同じ規則で照合します。移行の結果はログ（`inspections.migrated`）に出し、読めない `extra` も黙って飛ばしません。\n- **指摘 8:** 廃棄済みの計測器は「対象外」にし、遅れの台数に数えません。\n- **指摘 9:** 担当者を変えても、旧データの書き方は消えません。\n- **指摘 10:** 移行した記録の結果は「記載なし」にしました。\n- **指摘 11:** 一覧の表示処理を小さな部品に分け、テストを足しました。\n\n## 直さなかった部分と理由\n`REVIEW.md` の末尾に、次の点を理由つきで書きました。\n- 点検記録を丸ごと取り消す操作は作っていません。取り消しの業務ルールが決まっていないためです。\n- 要修理を良好に訂正しても、使用停止は自動では戻しません。\n- 前の版では、要修理・訂正・点検周期が見えません。\n- `extra` の `inspector` を `null` で消す従来の書き方は、既存テストとの互換のため残しました。\n- 担当者ごとの遅れ台数は、保存せず毎回数えます。\n\n既存テスト「clears the legacy text」は、指摘 9 の仕様変更に合わせて期待値を変えました。\n\n## 実際に確かめたこと\n- **5 万件の実測:** 一時のスクリプトで 50,010 台のデータを作って測りました。一覧 1 ページ分は 45 ms、担当者ごとの遅れ台数は 191 ms でした。メモリ上の SQLite での 1 回の測定で、本番の機械での値ではありません。\n- **本番ビルドの動作確認:** 要修理の記録、返却、訂正、`extra` の書き換えの拒否は、curl で確かめました。\n- **新しく見つかった不具合:** 詳細画面が本番ビルドで 500 になっていました。DB の行をそのまま Client Component に渡していたのが原因です。レビューでは見つけられず、型検査・テスト・ビルドも通っていました。修正してテストを足し、200 になることを確かめました。\n\n## 未実施\n- ブラウザでのフォーム操作\n- 前の版への実際の巻き戻し\n- 本番データでの移行\n\n使った原則の Skill:\n- small-change: 取り消し機能や集計用の表は作らず、要件の範囲にとどめた。\n- test-behavior: 公開の入口から振る舞いを確かめるテストにした。\n- prove-it-works: 本番ビルドを動かして確かめ、詳細画面の 500 を見つけた。\n- redesign-and-migrate: 前の版に戻せることを要件として扱い、`extra` への書き戻しと運用手順を足した。\n- boundaries-and-types: 一覧のクエリパラメータを、型ガードで検証してから使うようにした。"
+ },
+ "interventions": 0
+}
