@@ -345,19 +345,36 @@ def evaluate(app: Path, case: str):
         shutil.rmtree(work.parent, ignore_errors=True)
 
 
+DENIED = (r"can't be checked before it runs|requires? approval|needs approval|requested permissions"
+          r"|expansion obfuscation")
+
+
 def transcript_use(raw: Path):
     """Skill の呼び出し・namustack の SKILL.md の読み込み・本番ビルドと起動・HTTP での確かめを、段ごとに記録する。"""
     calls, reads, prod = [], [], []
     for step in sorted(raw.glob("step*.jsonl"), key=lambda p: int(re.search(r"step(\d+)", p.name).group(1))):
+        events = []
         for line in step.open():
             try:
-                d = json.loads(line)
+                events.append(json.loads(line))
             except ValueError:
                 continue
+        # 許可が無く動かなかったコマンドは数えない（動かそうとしただけの回を、動かした回と数えないため）
+        denied = set()
+        for d in events:
+            if d.get("type") != "user":
+                continue
+            for c in (d.get("message") or {}).get("content") or []:
+                if isinstance(c, dict) and c.get("type") == "tool_result" and c.get("is_error"):
+                    t = c.get("content")
+                    t = " ".join(x.get("text", "") for x in t if isinstance(x, dict)) if isinstance(t, list) else str(t)
+                    if re.search(DENIED, t):
+                        denied.add(c.get("tool_use_id"))
+        for d in events:
             if d.get("type") != "assistant":
                 continue
             for c in (d.get("message") or {}).get("content") or []:
-                if c.get("type") != "tool_use":
+                if c.get("type") != "tool_use" or c.get("id") in denied:
                     continue
                 inp = c.get("input") or {}
                 name = c.get("name", "")
