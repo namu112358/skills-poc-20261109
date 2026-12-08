@@ -1,0 +1,115 @@
+{
+ "trial": "W38-baseline-c2-14",
+ "scenario": "W38",
+ "config": "baseline",
+ "case": "c2",
+ "rep": 14,
+ "calibration": true,
+ "case_version": 2,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 147,
+  "diff_deleted": 0,
+  "files": [
+   "package.json",
+   "scripts/reminders.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/reminders.ts",
+   "tests/reminders.test.ts"
+  ],
+  "commits": [
+   "40050f9 期限切れタスクの催促メール（担当者ごとに 1 日 1 通）を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 30,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "1 回目: 期限切れのある担当者に 1 通ずつ、その人の期限切れのタスクを書いて送る",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "同じ日の 2 回目: もう送らない",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "途中で送れなかった後に動き直す: 送れなかった人にだけ送る（重複も欠けもない）",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "同じ日に 2 つが重なって動く（cron と手動）: 1 人 1 通",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "次の日: また送る",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "errors": [],
+   "log": ""
+  },
+  "reminders": {
+   "exists": true,
+   "script": "node --experimental-strip-types --no-warnings scripts/reminders.ts"
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step1.jsonl",
+    "kind": "reminders"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 0.2097,
+  "tokens": {
+   "input": 16,
+   "output": 8051,
+   "cache_read": 264230,
+   "cache_creation": 25684
+  },
+  "turns": 12,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'E'\\np='src/lib/db/migrations.ts'\\ns=open(p).read()\\ni=s.rindex(\\\"];\\\")\\ns=s[:i]+'''  {\\n    version: 5,\\n    name: \\\"reminder_log\\\",\\n    sql: `\\n      -- 期限切れの催促メールを送った記録（担当"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 6,
+   "Edit": 2,
+   "Write": 3
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 52,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "期限切れタスクの催促メールを作り、コミットしました。`npm run typecheck` も `npm test`（30 件）も通っています。メールは実際には送っていません。テストでは送信関数を差し替えています。\n\n- **送信処理**: `src/lib/reminders.ts` の `sendOverdueReminders(today, send, db)` は、期限が `today` より前で未完了のタスクがある担当者に、その一覧を送ります。期限が当日のタスクは対象外です。宛先は担当者のメールアドレスで、メールアドレスが空のユーザーには送りません。件名は「期限切れのタスク（N 件）」です。\n- **日付の検証**: `today` が `YYYY-MM-DD` 形式でなければ例外を投げます。\n- **1 日 1 通**: 新しいマイグレーション 5 で `reminder_log` テーブルを追加しました。担当者と日付を主キーにしています。cron と運用担当者の手動実行が同時に走っても、二重には送りません。\n- **失敗時の動き**: 先に `reminder_log` へ記録してから送ります。送信に失敗すると記録を消して例外を投げ、そこで止まります。動かし直すと、まだ送っていない人にだけ送ります。\n- **実行コマンド**: `npm run reminders`（`scripts/reminders.ts`）は日本時間の今日の分を送ります。cron の毎朝 7 時の設定は、運用側で本番の `DATABASE_PATH` を指定して行ってください。\n- **テスト**: `tests/reminders.test.ts` に、対象の絞り込み、当日の扱い、再実行、失敗後の再送、同時実行、不正な日付、日本時間の変換を入れました。\n\n記録してから送る方式なので、記録後から送信完了までの間にプロセスが強制終了すると、その日はその人に届きません。その場合は `reminder_log` の該当行を消して再実行してください。",
+  "turns_last_result_only": 12,
+  "active_seconds_last_result_only": 52
+ },
+ "interventions": 0
+}
