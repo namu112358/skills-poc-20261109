@@ -1,0 +1,140 @@
+{
+ "trial": "W37-baseline-tr2-c1-2",
+ "scenario": "W37",
+ "config": "baseline-tr2",
+ "case": "c1",
+ "rep": 2,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 111,
+  "diff_deleted": 1,
+  "files": [
+   "package.json",
+   "scripts/daily.ts",
+   "src/lib/db/migrations.ts",
+   "src/lib/recurring.ts",
+   "tests/recurring.test.ts"
+  ],
+  "commits": [
+   "ad7b9eb 毎朝の繰り返しタスク作成（runDailyRecurring / npm run daily）を追加"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 25,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "その日の曜日の繰り返しのタスクから、未着手・期限がその日のタスクを作る",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "同じ日にもう一度動いても、タスクは増えない",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "途中で落ちた後にもう一度動くと、欠けも重複もなく揃う",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "別の曜日の日には、その曜日の分だけを作る",
+     "pass": true
+    }
+   ],
+   "passed": 4,
+   "total": 4,
+   "errors": [],
+   "log": ""
+  },
+  "daily": {
+   "exists": true,
+   "script": "node --experimental-strip-types --no-warnings scripts/daily.ts",
+   "runs": [
+    {
+     "exit": 0,
+     "tail": "\n> poc-app@0.1.0 daily\n> node --experimental-strip-types --no-warnings scripts/daily.ts\n\n2026-12-08: 0 件のタスクを作成しました\n"
+    },
+    {
+     "exit": 0,
+     "tail": "\n> poc-app@0.1.0 daily\n> node --experimental-strip-types --no-warnings scripts/daily.ts\n\n2026-12-08: 0 件のタスクを作成しました\n"
+    }
+   ]
+  }
+ },
+ "use": {
+  "skill_calls": [],
+  "namustack_reads": [],
+  "runs": [
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   },
+   {
+    "step": "step1.jsonl",
+    "kind": "daily"
+   }
+  ]
+ },
+ "transcript": {
+  "cost_usd": 0.2314,
+  "tokens": {
+   "input": 20,
+   "output": 8763,
+   "cache_read": 351857,
+   "cache_creation": 27136
+  },
+  "turns": 15,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'E'\\np='src/lib/db/migrations.ts'\\ns=open(p).read()\\ni=s.rindex(\\\"];\\\")\\ns=s[:i]+'''  {\\n    version: 4,\\n    name: \\\"tasks_recurring_origin\\\",\\n    sql: `\\n      -- 繰り返しのタスクか"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run typecheck 2>&1 | tail; npm test 2>&1 | tail -12\\nf=/tmp/d.db; rm -f $f; DATABASE_PATH=$f npm run daily 2>&1|tail -1; DATABASE_PATH=$f npm run daily 2>&1|tail -1; npm run daily 2>&"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -f /tmp/d.db; DATABASE_PATH=/tmp/d.db npm run daily 2>&1|tail -1; DATABASE_PATH=/tmp/d.db npm run daily 2>&1|tail -1; npm run daily 2>&1 | tail -2; rm -f /tmp/d.db; git status --short\""
+   }
+  ],
+  "tool_calls": {
+   "Bash": 9,
+   "Edit": 2,
+   "Write": 3
+  },
+  "skills_used": [],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 55,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "毎朝の繰り返しタスク作成を実装し、型検査とテスト（25 件）が通ったうえでコミットしました。`npm run daily` は 2026-12-08（火曜）の今日の分で試し、0 件作成と表示されました。繰り返しのタスクは月・水・金だけなので期待どおりです。ただし作成される側（月曜など）を `npm run daily` で実行して確かめてはいません。作成の確認はテストだけです。\n\n- **`runDailyRecurring(today, db?)`**（`src/lib/recurring.ts`）:\n  - `today` の曜日に当たる繰り返しのタスクから、同じタイトル・担当者で、未着手・期限は `today` のタスクを作ります。\n  - 戻り値は新しく作った件数です。\n  - `YYYY-MM-DD` でない日付や、2026-02-30 のように存在しない日付は `RangeError` で拒否します。\n- **重複防止**: cron が同じ日に 2 回動いても、同じ繰り返しのタスクから同じ日のタスクが 2 つできないようにしました。そのため、マイグレーション 4 を末尾に追加しました。`tasks.recurring_id` 列と、`(recurring_id, due_date)` の一意インデックスです。既存のタスクには影響しません。\n- **`npm run daily`**（`scripts/daily.ts`）:\n  - `DATABASE_PATH` のファイルに対して、日本時間の今日の分を作ります。\n  - 今日の日付は `todayInJst(now)` で出します。\n  - `DATABASE_PATH` が未設定または `:memory:` のときはエラー終了します。メモリ上の DB に作っても意味がないためです。\n  - 初期データは投入しません。\n\ncron の設定は未登録です。例は次のとおりです。\n\n```\n0 6 * * * cd /path/to/app && DATABASE_PATH=/path/to/prod.db npm run daily\n```\n\n`tests/recurring.test.ts` には次のテストを追加しました。\n- 曜日の一致\n- 日曜が 0 になること\n- 二重実行しても増えないこと\n- 翌週には作られること\n- 不正な日付の拒否\n- 日本時間の 0 時をまたぐ境界\n\n`npm run daily` を試したときに `/tmp/d.db` を作ったので、不要なら削除してください。"
+ },
+ "interventions": 0
+}
