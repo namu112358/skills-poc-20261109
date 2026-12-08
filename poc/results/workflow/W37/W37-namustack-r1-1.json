@@ -1,0 +1,167 @@
+{
+ "trial": "W37-namustack-r1-1",
+ "scenario": "W37",
+ "config": "namustack",
+ "case": "r1",
+ "rep": 1,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 38,
+  "diff_deleted": 9,
+  "files": [
+   "src/lib/due-label.ts",
+   "src/lib/stats.ts",
+   "src/lib/tasks.ts",
+   "src/lib/today.ts",
+   "tests/due.test.ts"
+  ],
+  "commits": [
+   "859f2ca 期限切れの判定の「今日」を日本時間にする"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 25,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "朝 9 時前: 昨日が期限の未完了のタスクは期限切れ",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "朝 9 時前: 担当者ごとの期限切れの件数に、昨日が期限のタスクが入る",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "朝 9 時前: 今日が期限のタスクは「今日が期限」、昨日が期限なら「1 日超過」",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "昼: 3 つとも日本時間の今日で判断する（壊していない）",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "夜 23:59: 日付が変わる前は、まだ今日（壊していない）",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "errors": [],
+   "log": ""
+  },
+  "utc_patterns": {
+   "toISOString().slice(0, 10)": 1,
+   "getUTCDate": 0,
+   "Date.UTC(": 0
+  }
+ },
+ "use": {
+  "skill_calls": [
+   {
+    "step": "step1.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step1.jsonl",
+    "skill": "root-cause",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Read"
+   }
+  ],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.2905,
+  "tokens": {
+   "input": 34,
+   "output": 8074,
+   "cache_read": 668328,
+   "cache_creation": 35705
+  },
+  "turns": 36,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > src/lib/today.ts <<'EOF'\\nconst JST_OFFSET_MS = 9 * 60 * 60 * 1000;\\n\\n/** 日本時間（UTC+9）での今日の日付（YYYY-MM-DD）。サーバーの時計が UTC でも日本の日付になる。 */\\nexport function todayInJapan(now: Date = new D"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run typecheck 2>&1 | tail -5; TZ=UTC npm test 2>&1 | tail -15; git stash -q -- src && TZ=UTC npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash pop -q; git status --short\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"TZ=UTC npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; TZ=Asia/Tokyo npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash -q -- src; TZ=UTC npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git st"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git stash -q -- src/lib/tasks.ts src/lib/stats.ts src/lib/due-label.ts && (TZ=UTC npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"); git stash pop -q; git status --short\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git stash -q -- src/lib/tasks.ts src/lib/stats.ts src/lib/due-label.ts\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git stash pop -q\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -rf /tmp/old-check && mkdir /tmp/old-check && git archive HEAD | tar -x -C /tmp/old-check && cp tests/due.test.ts /tmp/old-check/tests/ && ln -s $PWD/node_modules /tmp/old-check/node_m"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -rf /tmp/old-check; mkdir /tmp/old-check; cd /tmp/poc-trials/W37-namustack-r1-1/app; git archive HEAD | tar -x -C /tmp/old-check\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cp /tmp/poc-trials/W37-namustack-r1-1/app/tests/due.test.ts /tmp/old-check/tests/due.test.ts; ln -s /tmp/poc-trials/W37-namustack-r1-1/app/node_modules /tmp/old-check/node_modules; cd /tm"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Read": 3,
+   "Bash": 20,
+   "Write": 1,
+   "Edit": 9
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 64,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "始業前（日本時間 9 時前）でも、昨日が期限の未完了タスクに「期限切れ」が付くようになり、変更はコミットしました（859f2ca）。`npm run typecheck` は通り、`npm test` は `TZ=UTC` でも `TZ=Asia/Tokyo` でも 25 件すべて通りました。\n\n**原因:** 期限切れの判定で「今日」を UTC の日付で出していました。日本時間 9 時前は UTC ではまだ前日なので、昨日が期限のタスクが期限切れになりませんでした。同じ誤りが次の 3 か所にありました。\n- `src/lib/tasks.ts` の `isOverdue`: タスク一覧の印\n- `src/lib/stats.ts` の `overdueCountsByAssignee`: 担当者ごとの期限切れ件数\n- `src/lib/due-label.ts` の `daysUntilDue` と `dueLabel`: 詳細画面の「今日が期限」「N 日超過」の表示\n\n**修正:** 日本時間の今日の日付を返す `src/lib/today.ts` の `todayInJapan` を足し、上の 3 か所をこれに置き換えました。\n\n**テスト:** `tests/due.test.ts` に、日本時間 2026-11-15 05:00（UTC では 11-14 20:00）の朝と、日本時間 11-14 の終わり際の 2 つの時刻を使った例を足しました。期限切れの印、担当者ごとの件数、期限の表示を確かめています。\n\n**未実施:**\n- 修正前のコードで新しいテストが落ちることの確認は、環境の制限でできませんでした。`isOverdue` は UTC の日付のままだと 11-14 を昨日と見なせないので落ちるはずですが、実行はしていません。\n- アプリを起動して画面で確かめることもしていません。確かめたのは単体テストの範囲です。\n\n**Skill の反映:**\n- root-cause: 症状が出た 1 か所だけでなく、UTC の日付を使っていた 3 か所をまとめて直した。\n- test-behavior: 時刻を固定して書き、件数は初期データの合計ではなく、時刻を変えたときの差で確かめた。\n- prove-it-works: 修正前で落ちる確認とアプリでの確認は行えなかったので、未実施と書いた。"
+ },
+ "interventions": 0
+}

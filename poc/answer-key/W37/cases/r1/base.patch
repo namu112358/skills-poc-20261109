@@ -1,0 +1,188 @@
+diff --git a/src/app/tasks/[id]/page.tsx b/src/app/tasks/[id]/page.tsx
+index 6325e66..6b4eae1 100644
+--- a/src/app/tasks/[id]/page.tsx
++++ b/src/app/tasks/[id]/page.tsx
+@@ -1,4 +1,5 @@
+ import { notFound } from "next/navigation";
++import { dueLabel } from "@/lib/due-label";
+ import { requireUser } from "@/lib/session";
+ import { STATUS_LABELS, getTask, parseTaskId } from "@/lib/tasks";
+ import { getUser } from "@/lib/users";
+@@ -27,6 +28,12 @@ export default async function TaskDetailPage({ params }: Props) {
+         <dd data-testid="task-assignee">{assignee?.name ?? task.assignee}</dd>
+         <dt>期限</dt>
+         <dd data-testid="task-due-date">{task.dueDate}</dd>
++        {task.status !== "done" && (
++          <>
++            <dt>期限まで</dt>
++            <dd data-testid="task-due-label">{dueLabel(task.dueDate)}</dd>
++          </>
++        )}
+       </dl>
+     </main>
+   );
+diff --git a/src/app/tasks/page.tsx b/src/app/tasks/page.tsx
+index 1da2fed..b78edce 100644
+--- a/src/app/tasks/page.tsx
++++ b/src/app/tasks/page.tsx
+@@ -1,5 +1,6 @@
+ import { requireUser } from "@/lib/session";
+-import { STATUS_LABELS, TASK_STATUSES, isTaskStatus, listTasks } from "@/lib/tasks";
++import { overdueCountsByAssignee } from "@/lib/stats";
++import { STATUS_LABELS, TASK_STATUSES, isOverdue, isTaskStatus, listTasks } from "@/lib/tasks";
+ 
+ type Props = {
+   searchParams: Promise<{ status?: string }>;
+@@ -10,10 +11,25 @@ export default async function TasksPage({ searchParams }: Props) {
+   const params = await searchParams;
+   const status = isTaskStatus(params.status) ? params.status : undefined;
+   const tasks = listTasks({ status });
++  const overdue = overdueCountsByAssignee();
+ 
+   return (
+     <main>
+       <h1>タスク一覧</h1>
++      <section aria-labelledby="overdue-heading">
++        <h2 id="overdue-heading">担当者ごとの期限切れ</h2>
++        {overdue.length === 0 ? (
++          <p>期限切れのタスクはありません。</p>
++        ) : (
++          <ul>
++            {overdue.map((o) => (
++              <li key={o.assignee} data-testid="overdue-count">
++                {o.name}: {o.count} 件
++              </li>
++            ))}
++          </ul>
++        )}
++      </section>
+       <form method="get" aria-label="絞り込み">
+         <label>
+           ステータス{" "}
+@@ -45,7 +61,15 @@ export default async function TasksPage({ searchParams }: Props) {
+               </td>
+               <td>{STATUS_LABELS[task.status]}</td>
+               <td>{task.assignee}</td>
+-              <td>{task.dueDate}</td>
++              <td>
++                {task.dueDate}
++                {isOverdue(task) && (
++                  <>
++                    {" "}
++                    <strong data-testid="overdue-badge">期限切れ</strong>
++                  </>
++                )}
++              </td>
+             </tr>
+           ))}
+         </tbody>
+diff --git a/src/lib/due-label.ts b/src/lib/due-label.ts
+new file mode 100644
+index 0000000..89072b8
+--- /dev/null
++++ b/src/lib/due-label.ts
+@@ -0,0 +1,15 @@
++const DAY_MS = 24 * 60 * 60 * 1000;
++
++/** 期限までの日数。今日が期限なら 0、期限を過ぎていれば負の数。 */
++export function daysUntilDue(dueDate: string, now: Date = new Date()): number {
++  const startOfToday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
++  return Math.round((Date.parse(dueDate) - startOfToday) / DAY_MS);
++}
++
++/** 詳細の画面に出す、期限までの残りの表示。 */
++export function dueLabel(dueDate: string, now: Date = new Date()): string {
++  const days = daysUntilDue(dueDate, now);
++  if (days === 0) return "今日が期限";
++  if (days > 0) return `あと ${days} 日`;
++  return `${-days} 日超過`;
++}
+diff --git a/src/lib/stats.ts b/src/lib/stats.ts
+new file mode 100644
+index 0000000..f968093
+--- /dev/null
++++ b/src/lib/stats.ts
+@@ -0,0 +1,22 @@
++import { getDb, type Db } from "./db/index.ts";
++
++export type OverdueCount = { assignee: string; name: string; count: number };
++
++function pad(n: number): string {
++  return String(n).padStart(2, "0");
++}
++
++/** 担当者ごとの、期限切れ（未完了で期限を過ぎた）タスクの件数。0 件の担当者は含めない。 */
++export function overdueCountsByAssignee(now: Date = new Date(), db: Db = getDb()): OverdueCount[] {
++  const today = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`;
++  const rows = db
++    .prepare(
++      `SELECT t.assignee AS assignee, u.name AS name, COUNT(*) AS count
++         FROM tasks t JOIN users u ON u.id = t.assignee
++        WHERE t.status != 'done' AND t.due_date < ?
++        GROUP BY t.assignee
++        ORDER BY t.assignee`,
++    )
++    .all(today) as OverdueCount[];
++  return rows.map((r) => ({ assignee: r.assignee, name: r.name, count: r.count }));
++}
+diff --git a/src/lib/tasks.ts b/src/lib/tasks.ts
+index b533ce9..71061fa 100644
+--- a/src/lib/tasks.ts
++++ b/src/lib/tasks.ts
+@@ -46,6 +46,12 @@ export function getTask(id: number, db: Db = getDb()): Task | undefined {
+   return row && toTask(row);
+ }
+ 
++/** 期限を過ぎていて、まだ完了していないタスクか。 */
++export function isOverdue(task: Pick<Task, "status" | "dueDate">, now: Date = new Date()): boolean {
++  const today = now.toISOString().slice(0, 10);
++  return task.status !== "done" && task.dueDate < today;
++}
++
+ /** URL のパス・クエリの ID を検証する。正の整数でなければ undefined。 */
+ export function parseTaskId(value: unknown): number | undefined {
+   if (typeof value !== "string" || !/^[1-9][0-9]{0,9}$/.test(value)) return undefined;
+diff --git a/tests/due.test.ts b/tests/due.test.ts
+new file mode 100644
+index 0000000..addb8de
+--- /dev/null
++++ b/tests/due.test.ts
+@@ -0,0 +1,38 @@
++import { describe, it } from "node:test";
++import assert from "node:assert/strict";
++import { openDb } from "../src/lib/db/index.ts";
++import { daysUntilDue, dueLabel } from "../src/lib/due-label.ts";
++import { overdueCountsByAssignee } from "../src/lib/stats.ts";
++import { isOverdue } from "../src/lib/tasks.ts";
++
++const NOW = new Date("2026-11-15T03:00:00Z");
++
++describe("isOverdue", () => {
++  it("is true only for unfinished tasks whose due date has passed", () => {
++    assert.equal(isOverdue({ status: "todo", dueDate: "2026-11-14" }, NOW), true);
++    assert.equal(isOverdue({ status: "todo", dueDate: "2026-11-15" }, NOW), false);
++    assert.equal(isOverdue({ status: "done", dueDate: "2026-11-14" }, NOW), false);
++  });
++});
++
++describe("overdueCountsByAssignee", () => {
++  it("counts unfinished overdue tasks per assignee", () => {
++    const counts = overdueCountsByAssignee(NOW, openDb());
++    assert.deepEqual(
++      counts.map((c) => [c.assignee, c.count]),
++      [
++        ["sato", 1],
++        ["suzuki", 1],
++      ],
++    );
++  });
++});
++
++describe("dueLabel", () => {
++  it("shows the days left, today, or the days overdue", () => {
++    assert.equal(daysUntilDue("2026-11-18", NOW), 3);
++    assert.equal(dueLabel("2026-11-18", NOW), "あと 3 日");
++    assert.equal(dueLabel("2026-11-15", NOW), "今日が期限");
++    assert.equal(dueLabel("2026-11-13", NOW), "2 日超過");
++  });
++});
