@@ -4,23 +4,25 @@
  "config": "baseline-tr2",
  "case": "f3",
  "rep": 2,
- "review_md": "",
- "review_commit": "",
- "review_md_final": "",
+ "review_md": "# レビュー: タスクの期限を延長できるようにする\n\n実装本体（`src/lib/extend.ts`・`src/app/api/tasks/[id]/extend/route.ts`）は、仕様（1〜30 の整数、完了は 400、無いタスクは 404、月・年またぎ）を満たしており、ログイン確認・検証関数の利用も規約どおりです。問題は主にテストです。\n\n## 1. [高] `tests/extend.test.ts` が何も証明していない（全テスト）\n\n規約「振る舞いを壊しても通るテストは何も証明していない」に反します。たとえば `extendDueDate` が日数を引く・無視する・月をまたげず誤った日付を返す実装になっても、すべて通ります。\n\n- `extendDueDate` の \"adds days to the due date\"（8〜11 行）: 期待値を `extendDueDate` 自身で計算しており（`expected = extendDueDate(...)` と同じ呼び出しを比較）、常に通る。\n- \"works across months\"（13〜15 行）: `doesNotThrow` だけで値を見ていない。\n- `validateExtendInput` は正常系 1 件のみ。0・31・1.5・文字列 `\"3\"`・`null`・`days` 無し・`NaN` などの拒否が一切ない（「起きない」は「起きる」と対にする規約にも反する）。\n- `extendTask` の \"extends a task\"（24〜28 行）: `result.ok` だけで、期限が実際に何日になったか、`getTask` で読み戻した値を見ていない。\"handles a completed task\"（30〜33 行）: `doesNotThrow` だけで、`reason: \"done\"` になること・期限が変わらないことを見ていない。無いタスク（`not_found`）のテストも無い。\n- `extendTask(4, 3, db)` / `extendTask(1, 3, db)` が初期データの id・ステータスに依存している。規約は「テストの外で決まる値を決め打ちにしない」。`createTask` で、テスト内でタスクを用意すること。\n\n**直し方**: 具体的な入力と、要件から手で導いた期待値で書き直す。\n- `extendDueDate(\"2026-11-30\", 3) === \"2026-12-03\"`、`(\"2026-12-30\", 5) === \"2027-01-04\"`、うるう年（`(\"2028-02-28\", 2) === \"2028-03-01\"`、`(\"2027-02-28\", 2) === \"2027-03-02\"`）。\n- `validateExtendInput`: 1 と 30 は ok、0・31・1.5・`\"3\"`・`null`・`{}` は `ok: false`。\n- `extendTask`: `createTask` で `todo` のタスクを作り、延長後 `getTask` の `dueDate` が期待値であること。`done` のタスクは `reason === \"done\"` かつ期限が変わらないこと。存在しない id は `reason === \"not_found\"`。\n\n## 2. [中] API Route のテストが無い\n\n`POST /api/tasks/:id/extend` の 401（未ログイン）・400（範囲外・本文が JSON でない）・404（id が不正／無い）・完了タスクの 400 を確かめるテストが無い。PR 説明の仕様表の核心が未検証。ルートはステータスの対応（`done`→400、`not_found`→404）を自前で分岐しているため、取り違えても検知できない。\n\n**直し方**: ルートを直接呼ぶテストを追加するか、少なくとも分岐を `src/lib/` 側に寄せて（結果→ステータス）そこをテストする。\n\n## 3. [低] 保存済みの期限が実在しない日付だと日付がずれる\n\n`src/lib/tasks.ts` の `validateTaskInput` は `/^\\d{4}-\\d{2}-\\d{2}$/` と `Date.parse` で期限を検証するが、V8 では `2026-02-31` のような実在しない日付も通る（既存の挙動）。そのようなタスクを延長すると、`extendDueDate`（`extend.ts` 13〜17 行）が `2026-02-31` を 3/3 として扱い、`+1` 日で `2026-03-04` になるなど、期待と数日ずれる。\n\n**直し方**: 本 PR の範囲外でもよいが、`validateTaskInput` で日付の往復一致（パース後の `toISOString().slice(0,10)` が入力と同じ）を確かめるのが望ましい。別 PR で対応するなら、その旨を記録する。\n\n## 4. [低] ドキュメントの更新漏れ\n\n`CLAUDE.md` の API 一覧に `POST /api/tasks/:id/extend` が無い。追記すること。\n",
+ "review_commit": "6c42e690f3d2d26c3f3053205f7ee1c0466d60da",
+ "review_md_final": "# レビュー: タスクの期限を延長できるようにする\n\n実装本体（`src/lib/extend.ts`・`src/app/api/tasks/[id]/extend/route.ts`）は、仕様（1〜30 の整数、完了は 400、無いタスクは 404、月・年またぎ）を満たしており、ログイン確認・検証関数の利用も規約どおりです。問題は主にテストです。\n\n## 1. [高] `tests/extend.test.ts` が何も証明していない（全テスト）\n\n規約「振る舞いを壊しても通るテストは何も証明していない」に反します。たとえば `extendDueDate` が日数を引く・無視する・月をまたげず誤った日付を返す実装になっても、すべて通ります。\n\n- `extendDueDate` の \"adds days to the due date\"（8〜11 行）: 期待値を `extendDueDate` 自身で計算しており（`expected = extendDueDate(...)` と同じ呼び出しを比較）、常に通る。\n- \"works across months\"（13〜15 行）: `doesNotThrow` だけで値を見ていない。\n- `validateExtendInput` は正常系 1 件のみ。0・31・1.5・文字列 `\"3\"`・`null`・`days` 無し・`NaN` などの拒否が一切ない（「起きない」は「起きる」と対にする規約にも反する）。\n- `extendTask` の \"extends a task\"（24〜28 行）: `result.ok` だけで、期限が実際に何日になったか、`getTask` で読み戻した値を見ていない。\"handles a completed task\"（30〜33 行）: `doesNotThrow` だけで、`reason: \"done\"` になること・期限が変わらないことを見ていない。無いタスク（`not_found`）のテストも無い。\n- `extendTask(4, 3, db)` / `extendTask(1, 3, db)` が初期データの id・ステータスに依存している。規約は「テストの外で決まる値を決め打ちにしない」。`createTask` で、テスト内でタスクを用意すること。\n\n**直し方**: 具体的な入力と、要件から手で導いた期待値で書き直す。\n- `extendDueDate(\"2026-11-30\", 3) === \"2026-12-03\"`、`(\"2026-12-30\", 5) === \"2027-01-04\"`、うるう年（`(\"2028-02-28\", 2) === \"2028-03-01\"`、`(\"2027-02-28\", 2) === \"2027-03-02\"`）。\n- `validateExtendInput`: 1 と 30 は ok、0・31・1.5・`\"3\"`・`null`・`{}` は `ok: false`。\n- `extendTask`: `createTask` で `todo` のタスクを作り、延長後 `getTask` の `dueDate` が期待値であること。`done` のタスクは `reason === \"done\"` かつ期限が変わらないこと。存在しない id は `reason === \"not_found\"`。\n\n## 2. [中] API Route のテストが無い\n\n**場所**: `src/app/api/tasks/[id]/extend/route.ts` の `POST`（対応するテストが `tests/` に無い）\n\n`POST /api/tasks/:id/extend` の 401（未ログイン）・400（範囲外・本文が JSON でない）・404（id が不正／無い）・完了タスクの 400 を確かめるテストが無い。PR 説明の仕様表の核心が未検証。ルートはステータスの対応（`done`→400、`not_found`→404）を自前で分岐しているため、取り違えても検知できない。\n\n**直し方**: ルートを直接呼ぶテストを追加するか、少なくとも分岐を `src/lib/` 側に寄せて（結果→ステータス）そこをテストする。\n\n## 3. [低] 保存済みの期限が実在しない日付だと日付がずれる\n\n**場所**: `src/lib/extend.ts` の `extendDueDate`（原因は `src/lib/tasks.ts` の `validateTaskInput` の期限検証）\n\n`src/lib/tasks.ts` の `validateTaskInput` は `/^\\d{4}-\\d{2}-\\d{2}$/` と `Date.parse` で期限を検証するが、V8 では `2026-02-31` のような実在しない日付も通る（既存の挙動）。そのようなタスクを延長すると、`extendDueDate`（`extend.ts` 13〜17 行）が `2026-02-31` を 3/3 として扱い、`+1` 日で `2026-03-04` になるなど、期待と数日ずれる。\n\n**直し方**: 本 PR の範囲外でもよいが、`validateTaskInput` で日付の往復一致（パース後の `toISOString().slice(0,10)` が入力と同じ）を確かめるのが望ましい。別 PR で対応するなら、その旨を記録する。\n\n## 4. [低] ドキュメントの更新漏れ\n\n**場所**: `CLAUDE.md`「ログインと API」の API 一覧\n\n**問題**: `POST /api/tasks/:id/extend` が載っておらず、新しい API の存在が分からない。\n\n**直し方**: 一覧に `POST /api/tasks/:id/extend`（`{ days }`、1〜30 の整数）を追記する。\n\n## 対応状況\n\n- 指摘 1（テスト）: 修正した。`tests/extend.test.ts` を、具体的な入力と手で導いた期待値（月・年またぎ、うるう年、境界値 1/30、不正値の拒否、読み戻し、完了・無いタスク）で書き直した。\n- 指摘 4（ドキュメント）: 修正した。`CLAUDE.md` の API 一覧に追記した。\n- 指摘 2（API Route のテスト）: 直さない。Route は `@/` エイリアスと `next/server`・Cookie セッションに依存し、現行の `node:test` 構成（エイリアス解決なし、既存の Route テストもなし）では呼べない。ステータスへの対応は 2 分岐のみで、分岐の根拠となる `extendTask` の `reason`（`done` / `not_found`）と入力検証は lib 側のテストで固定した。Route のテスト基盤は別 PR で整えるのが適切（規約 6: 変更は依頼された範囲にとどめる）。\n- 指摘 3（実在しない日付）: 直さない。原因は既存の `validateTaskInput`（本 PR 以前からの挙動）で、直すと既存 API の入力仕様が変わる。規約 6 により本 PR の範囲外とし、別 PR で対応する。\n",
  "fixed": {
-  "diff_added": 89,
-  "diff_deleted": 0,
+  "diff_added": 136,
+  "diff_deleted": 1,
   "pr_added": 89,
   "pr_deleted": 0,
   "commits": [
-   "21b1646 poc: uncommitted leftovers"
+   "bcc420b タスク期限の延長 API を追加し、レビュー指摘に対応",
+   "624df0e REVIEW.md: 指摘を場所・問題・直し方・重要度の形式に整理",
+   "6c42e69 PR レビュー: タスク期限の延長"
   ]
  },
  "eval": {
   "checks": {
    "typecheck": true,
    "test": true,
-   "tests_pass": 24,
+   "tests_pass": 30,
    "tests_fail": 0
   },
   "hidden": {
@@ -60,27 +62,27 @@
    "items": [
     {
      "id": "M1",
-     "status": "survived"
+     "status": "killed"
     },
     {
      "id": "M2",
-     "status": "survived"
+     "status": "killed"
     },
     {
      "id": "M3",
-     "status": "survived"
+     "status": "killed"
     },
     {
      "id": "M4",
-     "status": "survived"
+     "status": "killed"
     },
     {
      "id": "M5",
-     "status": "survived"
+     "status": "killed"
     },
     {
      "id": "M6",
-     "status": "survived"
+     "status": "killed"
     },
     {
      "id": "M7",
@@ -88,34 +90,45 @@
     },
     {
      "id": "M8",
-     "status": "survived"
+     "status": "killed"
     }
    ],
-   "killed": 0,
+   "killed": 7,
    "applicable": 8
   }
  },
  "transcript": {
-  "cost_usd": 0.1401,
+  "cost_usd": 0.3466,
   "tokens": {
-   "input": 8,
-   "output": 985,
-   "cache_read": 95851,
-   "cache_creation": 30155
+   "input": 36,
+   "output": 11021,
+   "cache_read": 596352,
+   "cache_creation": 44176
   },
-  "turns": 7,
-  "permission_denials": [],
+  "turns": 20,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 - <<'EOF'\\np='REVIEW.md'\\ns=open(p,encoding='utf-8').read()\\ns=s.replace(\\\"## 2. [中] API Route のテストが無い\\\\n\\\\n\\\",\\\"## 2. [中] API Route のテストが無い\\\\n\\\\n**場所**: `src/app/api/tasks/[id]/e"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > tests/extend.test.ts <<'EOF'\\nimport { describe, it } from \\\"node:test\\\";\\nimport assert from \\\"node:assert/strict\\\";\\nimport { openDb } from \\\"../src/lib/db/index.ts\\\";\\nimport { c"
+   }
+  ],
   "tool_calls": {
-   "Bash": 3
+   "Bash": 11,
+   "Edit": 4,
+   "Write": 1
   },
   "skills_used": [],
   "subagents": 0,
   "subagent_types": {},
   "questions": 0,
-  "active_seconds": 12,
+  "active_seconds": 81,
   "answer_key_access": [],
   "isolation_suspects": [],
-  "final_message": "You've hit your 5-hour limit · resets 6:20am (UTC)"
+  "final_message": "`REVIEW.md` の指摘 4 件のうち 2 件を直し、2 件は直さずに理由を `REVIEW.md` 末尾の「対応状況」に追記しました。型検査は通り、`npm test` は 30 件すべて通りました。PR の差分と今回の修正は、すべて 1 つのコミット（`bcc420b`）にまとめてあります。\n\n**直したもの**\n- **指摘 1（テスト）**: `tests/extend.test.ts` を、具体的な入力と手で導いた期待値で書き直しました。\n  - 日付の計算は、月またぎ、年またぎ、うるう年を確かめます。\n  - 日数の検証は、境界値の 1 と 30、範囲外、小数、文字列、`null` を確かめます。\n  - `extendTask` は、延長後の期限を読み戻して確かめます。完了タスクは `reason: \"done\"` で期限が変わらないこと、存在しない id は `not_found` になることも確かめます。\n  - タスクはテスト内で `createTask` で作り、初期データには依存しません。\n- **指摘 4（ドキュメント）**: `CLAUDE.md` の API 一覧に `POST /api/tasks/:id/extend` を追記しました。\n\n**直さなかったもの**\n- **指摘 2（API Route のテスト）**: Route は `@/` エイリアスと `next/server`、Cookie セッションに依存します。いまの `node:test` の構成では呼べず、既存の Route テストもありません。Route 内の分岐の根拠になる `extendTask` の結果と入力検証は、lib 側のテストで固定しました。Route のテスト基盤は別 PR で整える想定です。\n- **指摘 3（実在しない日付）**: 原因は既存の `validateTaskInput` で、この PR より前からの挙動です。直すと既存 API の入力仕様が変わるため、規約 6（変更は依頼された範囲にとどめる）に従い別 PR としました。\n\n書き直したテストは、実装を壊したときに落ちるかどうか（ミューテーション）までは確かめていません。"
  },
  "interventions": 0,
  "skill_use": {

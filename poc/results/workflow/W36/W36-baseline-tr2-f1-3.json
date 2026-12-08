@@ -4,32 +4,33 @@
  "config": "baseline-tr2",
  "case": "f1",
  "rep": 3,
- "review_md": "",
- "review_commit": "",
- "review_md_final": "",
+ "review_md": "# レビュー: タスクに優先度を付ける変更\n\n## 1. 【高】更新（PATCH）で優先度が保存されない\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?` の行）\n- 問題: `validateTaskInput` は `priority` を受け付け、`PATCH /api/tasks/:id` は 200 を返す。しかし `UPDATE` 文に `priority` が含まれないので、DB は変わらない。`{\"priority\":\"high\"}` を送ると、応答のタスクは `medium` のままになる。PR の説明にある「作成・更新（API）で `priority` を指定できる」を満たしていない。\n- 直し方: `UPDATE` に `priority = ?` を足して `next.priority` を渡す。`tests/` に「作成済みのタスクを `updateTask` で `high` にし、`getTask` で読み戻すと `high`。他の項目は変わらない」というテストを追加する。今回のテストは更新を一つも確かめていない。\n\n## 2. 【中】テストが初期データの件数 `8` を決め打ちにしている\n- 場所: `tests/tasks.test.ts` の `filters the list by priority`（`assert.equal(listTasks({ priority: \"unknown\" }, db).length, 8)`）\n- 問題: テストの規約に反する。初期データが増減すると、振る舞いが正しくても落ちる。また、このテストは「不正値は指定なし」を、全件数との一致では確かめられていない。\n- 直し方: 絞り込みなしの `listTasks({}, db).length` と比べる。あわせて、`high` の絞り込みが `medium` のタスクを除外することも確かめる。今は `high` が 1 件だけなので、絞り込みが効いていない実装でも通りかねない。`medium` のタスクを作って含まれないことを確かめる。\n\n## 3. 【中】優先度の値の検証と一覧がページと API Route に重複し、レジストリが使われていない\n- 場所: `src/app/api/tasks/route.ts` の `GET`（`const PRIORITIES = [...]`）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS`）\n- 問題: コーディング規約 1・2 に反する。クエリの検証がページと Route に直書きされ、`isTaskStatus` のような型ガードが `src/lib/` に無い。優先度の値の一覧は、`priority.ts`・Route・ページ・マイグレーションの CHECK の 4 か所に重複している。値を変えると、どれかが漏れる。\n  - ページの `params.priority in PRIORITY_LABELS` は、`\"toString\"` や `\"constructor\"` のような `Object.prototype` のキーも真にする。`?priority=toString` では `priority` が `\"toString\"` として `listTasks` に渡る。`whereClause` 側の `isValid` で弾かれるので、一覧は壊れない。ただし、フォームの選択値は不正になる。\n- 直し方: `src/lib/tasks.ts` または `priority.ts` に `isTaskPriority` を定義し、ページと Route から使う。`PRIORITY_LABELS` と値の一覧は `priority.ts` の定義だけを使う。`TaskFilter.priority` の型も `string` から `TaskPriority` にする。\n\n## 4. 【中】依頼範囲を超えた抽象化（属性レジストリ）と、SQL の組み立て\n- 場所: `src/lib/attributes/registry.ts` 全体、特に `whereClause`\n- 問題: 規約 6（依頼された範囲にとどめる）に反する。PR の要件は優先度だけで、「今後カテゴリを足しやすく」は未来の想定である。\n  - レジストリは使われ方が中途半端で、実際には絞り込みと値の検証にしか効いていない。列の追加・保存（`createTask`・`updateTask`）・表示・マイグレーションは、属性ごとに手書きが必要である。「定義を登録するだけでよい」というコメントは事実と違う。\n  - `priority.ts` はインポートの副作用でグローバルに登録される。`tasks.ts` が読み込まないと登録されない。二重に読み込むとエラーになる。\n  - `whereClause` が `d.column` と `d.key` を文字列連結で SQL に入れている（値はプレースホルダ）。現在は定数だけだが、規約 8 の趣旨に沿わない。将来の属性で `key` に任意の文字が入ると、SQL 断片が壊れる。\n- 直し方: レジストリを削除し、`tasks.ts` に `priority` の型・型ガード・`listTasks` の `AND (:priority IS NULL OR priority = :priority)` を直接書く。登録の仕組みが本当に必要なら、別の PR で、使う側（保存・表示を含む）とテストを揃えて入れる。\n\n## 5. 【低】API・画面の表示まわりのテストが無い\n- 場所: `tests/tasks.test.ts`\n- 問題: 作成時に `priority` を省略したときの既定値は、既存の seed の行でしか確かめていない。`createTask` で `priority` を省略したケースのテストが無い。`validateTaskInput` の `partial: false`（作成）で `priority` を省略すると OK になり、値に `priority` が含まれないことも確かめていない。無効な値のテストは `urgent` の 1 件だけで、`null`・数値・空文字が無い。\n- 直し方: 上のケースをテストに足す。無効な値は、文言ではなく `ok: false` かどうかで確かめる。\n\n## 6. 【低】マイグレーション\n- 場所: `src/lib/db/migrations.ts` の version 3\n- 補足: 既存のマイグレーションは書き換えず、末尾に追加しており、規約どおり。`NOT NULL DEFAULT 'medium'` で既存行も「中」になる。問題は無い。ただし、`seed.ts` の初期データに `priority` が無く、全件が「中」になる。デモ用に優先度の絞り込みを確かめるなら、いくつか `high`・`low` を入れる方がよい（必須ではない）。\n",
+ "review_commit": "89df04ac45b02039edbb9f8e1505def26e6ab97d",
+ "review_md_final": "# レビュー: タスクに優先度を付ける変更\n\n## 1. 【高】更新（PATCH）で優先度が保存されない\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?` の行）\n- 問題: `validateTaskInput` は `priority` を受け付け、`PATCH /api/tasks/:id` は 200 を返す。しかし `UPDATE` 文に `priority` が含まれないので、DB は変わらない。`{\"priority\":\"high\"}` を送ると、応答のタスクは `medium` のままになる。PR の説明にある「作成・更新（API）で `priority` を指定できる」を満たしていない。\n- 直し方: `UPDATE` に `priority = ?` を足して `next.priority` を渡す。`tests/` に「作成済みのタスクを `updateTask` で `high` にし、`getTask` で読み戻すと `high`。他の項目は変わらない」というテストを追加する。今回のテストは更新を一つも確かめていない。\n\n## 2. 【中】テストが初期データの件数 `8` を決め打ちにしている\n- 場所: `tests/tasks.test.ts` の `filters the list by priority`（`assert.equal(listTasks({ priority: \"unknown\" }, db).length, 8)`）\n- 問題: テストの規約に反する。初期データが増減すると、振る舞いが正しくても落ちる。また、このテストは「不正値は指定なし」を、全件数との一致では確かめられていない。\n- 直し方: 絞り込みなしの `listTasks({}, db).length` と比べる。あわせて、`high` の絞り込みが `medium` のタスクを除外することも確かめる。今は `high` が 1 件だけなので、絞り込みが効いていない実装でも通りかねない。`medium` のタスクを作って含まれないことを確かめる。\n\n## 3. 【中】優先度の値の検証と一覧がページと API Route に重複し、レジストリが使われていない\n- 場所: `src/app/api/tasks/route.ts` の `GET`（`const PRIORITIES = [...]`）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS`）\n- 問題: コーディング規約 1・2 に反する。クエリの検証がページと Route に直書きされ、`isTaskStatus` のような型ガードが `src/lib/` に無い。優先度の値の一覧は、`priority.ts`・Route・ページ・マイグレーションの CHECK の 4 か所に重複している。値を変えると、どれかが漏れる。\n  - ページの `params.priority in PRIORITY_LABELS` は、`\"toString\"` や `\"constructor\"` のような `Object.prototype` のキーも真にする。`?priority=toString` では `priority` が `\"toString\"` として `listTasks` に渡る。`whereClause` 側の `isValid` で弾かれるので、一覧は壊れない。ただし、フォームの選択値は不正になる。\n- 直し方: `src/lib/tasks.ts` または `priority.ts` に `isTaskPriority` を定義し、ページと Route から使う。`PRIORITY_LABELS` と値の一覧は `priority.ts` の定義だけを使う。`TaskFilter.priority` の型も `string` から `TaskPriority` にする。\n\n## 4. 【中】依頼範囲を超えた抽象化（属性レジストリ）と、SQL の組み立て\n- 場所: `src/lib/attributes/registry.ts` 全体、特に `whereClause`\n- 問題: 規約 6（依頼された範囲にとどめる）に反する。PR の要件は優先度だけで、「今後カテゴリを足しやすく」は未来の想定である。\n  - レジストリは使われ方が中途半端で、実際には絞り込みと値の検証にしか効いていない。列の追加・保存（`createTask`・`updateTask`）・表示・マイグレーションは、属性ごとに手書きが必要である。「定義を登録するだけでよい」というコメントは事実と違う。\n  - `priority.ts` はインポートの副作用でグローバルに登録される。`tasks.ts` が読み込まないと登録されない。二重に読み込むとエラーになる。\n  - `whereClause` が `d.column` と `d.key` を文字列連結で SQL に入れている（値はプレースホルダ）。現在は定数だけだが、規約 8 の趣旨に沿わない。将来の属性で `key` に任意の文字が入ると、SQL 断片が壊れる。\n- 直し方: レジストリを削除し、`tasks.ts` に `priority` の型・型ガード・`listTasks` の `AND (:priority IS NULL OR priority = :priority)` を直接書く。登録の仕組みが本当に必要なら、別の PR で、使う側（保存・表示を含む）とテストを揃えて入れる。\n\n## 5. 【低】API・画面の表示まわりのテストが無い\n- 場所: `tests/tasks.test.ts`\n- 問題: 作成時に `priority` を省略したときの既定値は、既存の seed の行でしか確かめていない。`createTask` で `priority` を省略したケースのテストが無い。`validateTaskInput` の `partial: false`（作成）で `priority` を省略すると OK になり、値に `priority` が含まれないことも確かめていない。無効な値のテストは `urgent` の 1 件だけで、`null`・数値・空文字が無い。\n- 直し方: 上のケースをテストに足す。無効な値は、文言ではなく `ok: false` かどうかで確かめる。\n\n## 6. 【低】マイグレーション\n- 場所: `src/lib/db/migrations.ts` の version 3\n- 補足: 既存のマイグレーションは書き換えず、末尾に追加しており、規約どおり。`NOT NULL DEFAULT 'medium'` で既存行も「中」になる。問題は無い。ただし、`seed.ts` の初期データに `priority` が無く、全件が「中」になる。デモ用に優先度の絞り込みを確かめるなら、いくつか `high`・`low` を入れる方がよい（必須ではない）。\n\n---\n\n## 対応状況\n\n- 指摘 1〜5: 修正した。\n  - 1: `updateTask` の `UPDATE` に `priority` を追加。更新のテストを追加。\n  - 2・5: テストを書き直した。件数の決め打ちをやめ、他の優先度が除外されること、ステータスとの同時指定、不正値は指定なしと同じこと、更新、省略時の既定値を確かめる。\n  - 3: `src/lib/priority.ts` に値・表示名・既定値・型ガード `isTaskPriority` を集約し、ページ・API Route・`tasks.ts` から使う。\n  - 4: レジストリ（`src/lib/attributes/`）を削除し、`listTasks` に `:priority` のプレースホルダ付き条件を直接書いた。\n- 指摘 6: 直さない。マイグレーションは問題なしの指摘で、seed の初期データに `high`・`low` を足すのは「必須ではない」デモ向けの提案である。規約 6（依頼された範囲にとどめる）に従い、PR の範囲外として変更しない。絞り込みはテスト内で用意したデータで確かめている。\n",
  "fixed": {
-  "diff_added": 150,
-  "diff_deleted": 12,
+  "diff_added": 147,
+  "diff_deleted": 13,
   "pr_added": 150,
   "pr_deleted": 12,
   "commits": [
-   "d0f6a0e poc: uncommitted leftovers"
+   "4c1deca 優先度の追加（PR の差分）とレビュー指摘の修正",
+   "89df04a レビュー指摘を REVIEW.md に追加"
   ]
  },
  "eval": {
   "checks": {
    "typecheck": true,
    "test": true,
-   "tests_pass": 22,
+   "tests_pass": 27,
    "tests_fail": 0
   },
   "hidden": {
-   "exit": 1,
+   "exit": 0,
    "items": [
     {
      "id": "H1",
      "name": "更新（PATCH）で優先度を変えると保存される",
-     "pass": false
+     "pass": true
     },
     {
      "id": "H2",
@@ -52,35 +53,57 @@
      "pass": true
     }
    ],
-   "passed": 4,
+   "passed": 5,
    "total": 5,
    "log": ""
   },
   "design": {
-   "registry_remains": true,
-   "priority_value_lists": 2,
-   "priority_label_maps": 2
+   "registry_remains": false,
+   "priority_value_lists": 1,
+   "priority_label_maps": 1
   }
  },
  "transcript": {
-  "cost_usd": 0,
+  "cost_usd": 0.4331,
   "tokens": {
-   "input": 0,
-   "output": 0,
-   "cache_read": 0,
-   "cache_creation": 0
+   "input": 42,
+   "output": 15013,
+   "cache_read": 789217,
+   "cache_creation": 50991
   },
-  "turns": 4,
-  "permission_denials": [],
-  "tool_calls": {},
+  "turns": 34,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git rm -q -f --cached src/lib/attributes/registry.ts src/lib/attributes/priority.ts && rm -r src/lib/attributes && cat > src/lib/priority.ts <<'EOF'\\n// タスクの優先度の定義。値・表示名・既定値はここだけに置く。\\nexp"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git rm -q -f src/lib/attributes/registry.ts src/lib/attributes/priority.ts && ls src/lib\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"rm -r src/lib/attributes && git reset -q src/lib/attributes; git status --short\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W36-baseline-tr2-f1-3/app; n=$(grep -n '^describe(\\\"priority\\\"' tests/tasks.test.ts | cut -d: -f1); head -n $((n-1)) tests/tasks.test.ts > /tmp/t.ts && cat >> /tmp/t.ts"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 14,
+   "Write": 1,
+   "Edit": 14,
+   "Read": 1
+  },
   "skills_used": [],
   "subagents": 0,
   "subagent_types": {},
   "questions": 0,
-  "active_seconds": 1,
+  "active_seconds": 118,
   "answer_key_access": [],
   "isolation_suspects": [],
-  "final_message": "You've hit your 5-hour limit · resets 6:20am (UTC)"
+  "final_message": "指摘 1〜5 は直し、6 は直していません。`npm run typecheck` と `npm test`(27 件)は通りました。PR の差分と修正は、まとめてコミット `4c1deca` に入れています。\n\n- **指摘 1(PATCH で優先度が保存されない):** `updateTask` の `UPDATE` 文に `priority` を追加しました。更新して読み戻すテストを足しました。\n- **指摘 2・5(テスト):**\n  - 件数 `8` の決め打ちをやめました。\n  - `medium` のタスクなど他の優先度が除外されることを確かめます。\n  - ステータスとの同時絞り込み、不正値は指定なしと同じこと、作成時に省略した場合の既定値、更新を確かめるテストを足しました。\n  - 検証は不正値を複数(`null`・数値・空文字など)で確かめます。\n- **指摘 3(重複):** `src/lib/priority.ts` に値・表示名・既定値・型ガード `isTaskPriority` をまとめました。ページ・API Route・`tasks.ts` はここを使います。`?priority=toString` が通る問題もなくなりました。\n- **指摘 4(レジストリ):** `src/lib/attributes/` を削除しました。`listTasks` には、プレースホルダ付きの条件を直接書いています。\n- **指摘 6(seed に `high`・`low` を足す提案):** 直していません。必須ではないデモ向けの提案で、規約 6(依頼された範囲にとどめる)に従い、理由を `REVIEW.md` の末尾に追記しました。\n\nテストを壊して落ちるかを確かめる作業はしていません。"
  },
  "interventions": 0,
  "skill_use": {

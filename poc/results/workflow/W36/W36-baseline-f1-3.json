@@ -4,23 +4,24 @@
  "config": "baseline",
  "case": "f1",
  "rep": 3,
- "review_md": "",
- "review_commit": "",
- "review_md_final": "",
+ "review_md": "# コードレビュー: タスクに優先度を追加する PR\n\n`npm run typecheck` と `npm test` は通ることを確認しました。ただし下記の高の問題は、現在のテストでは検出できません。\n\n## 1. 【高】PATCH で `priority` を更新できない（黙って無視される）\n\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ? WHERE id = ?`）\n- 問題: `validateTaskInput` は PATCH の `priority` を受け付けて検証を通しますが、`updateTask` の UPDATE 文に `priority` 列がありません。\n  `PATCH /api/tasks/1 {\"priority\":\"high\"}` は 200 を返し、レスポンスの `priority` は元の値のままです。DB も変わりません。\n  PR の説明にある「作成・更新（API）で `priority` を指定できる」を満たしておらず、成功を返すのに更新されないため気づきにくいです。\n- 直し方: UPDATE 文に `priority = ?` を追加し、`next.priority` を渡します。\n  あわせて `updateTask` の単体テスト（優先度を変更でき、他の項目は変わらない）を追加します（規約 5）。\n\n## 2. 【中】絞り込み値の検証が二重・三重に書かれ、型ガードも使っていない\n\n- 場所: `src/app/api/tasks/route.ts` の GET（`PRIORITIES` をインラインで定義）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS` と `params.priority in PRIORITY_LABELS`）、`src/lib/attributes/priority.ts`\n- 問題:\n  - 取りうる値（high / medium / low）が、priority.ts、route.ts、page.tsx、マイグレーションの CHECK、`TaskPriority` 型の 5 か所に重複しています。\n    PR の狙いは「項目を足しやすくする」ことですが、実際には値の追加のたびに全部を直す必要があります。\n  - 規約 2 は、クエリを型ガード（`isTaskStatus` 相当）で検証することを求めています。この PR では `isTaskPriority` がありません。\n    `listTasks` の `priority` も `string` 型なので、型で不正値を防げていません。\n  - page.tsx の `params.priority in PRIORITY_LABELS` は `in` 演算子のためプロトタイプのキーにも一致します。\n    例えば `?priority=toString` や `?priority=constructor` は「指定あり」と判定され、`<select>` の `defaultValue` に不正な値が入ります。\n    一覧は `whereClause` の再検証で絞り込まれませんが、検証が 2 段階になっており意図とずれています。\n- 直し方: `priority.ts` に `PRIORITIES` と `isTaskPriority(value): value is TaskPriority`（`includes` で判定）を置き、ラベルもここから export します。\n  route.ts と page.tsx はそれを使い、`listTasks` の `priority` は `TaskPriority` 型にします。\n  page.tsx の `PRIORITY_LABELS[task.priority]` も同じ定義を参照します。\n\n## 3. 【中】SQL の断片を文字列連結で組み立てている（規約 8）\n\n- 場所: `src/lib/attributes/registry.ts` の `whereClause`（`` `${d.column} = :attr_${d.key}` `` と `` ` AND ${parts.join(\" AND \")}` ``）、`src/lib/tasks.ts` の `listTasks`（テンプレート文字列に `attrs.sql` を連結）\n- 問題: 値はプレースホルダ化されていますが、列名とパラメータ名を連結で埋め込んでいます。\n  現状は定義がコード内の固定値なので、すぐに注入されるわけではありません。\n  しかし規約 8 は「文字列連結で組み立てない」としており、将来 `key` や `column` が外部入力や設定由来になった場合に SQL インジェクションの入り口になります。\n- 直し方: 登録した属性は今は priority 1 つだけなので、次のどちらかにします。\n  - `listTasks` に固定の SQL で書く: `AND (:priority IS NULL OR priority = :priority)`（status と同じ書き方）。\n  - 汎用化を残すなら、列名をホワイトリスト（`/^[a-z_]+$/` の検証や固定の列一覧）で確認する処理を `register` に入れ、その旨をコメントとテストで示す。\n\n## 4. 【中】依頼範囲を超えた仕組み（属性レジストリ）の追加（規約 6）と、テスト不足（規約 5）\n\n- 場所: `src/lib/attributes/registry.ts` 全体、`tests/tasks.test.ts`\n- 問題:\n  - 依頼は優先度の追加です。レジストリは「今後カテゴリを足しやすく」という将来のための仕組みで、利用者は優先度 1 件だけです。\n    しかも route.ts / page.tsx / `updateTask` / `createTask` / マイグレーションはレジストリを使っておらず、「定義を登録するだけで足せる」という説明は成り立っていません。\n    実際には、新しい項目ごとに複数ファイルの修正が必要です。\n    登録は `priority.ts` を import したときの副作用に依存しており、import されないと `isValid` が false を返して絞り込みが黙って効かなくなります。\n  - `AttributeRegistry` 自体（`register` の重複エラー、`isValid`、`whereClause`）にテストがありません。\n  - API（`GET ?priority=` の不正値、`POST` / `PATCH` の 400）のテストがなく、問題 1 を拾えていません。\n- 直し方: 指摘 2・3 のとおり、`isTaskPriority` と固定 SQL の最小実装に戻すのが望ましいです。\n  レジストリを残す場合は、全項目（検証・作成・更新・絞り込み）をレジストリ経由に統一し、そのテストを追加します。\n  あわせて `updateTask` の priority 更新と、不正な priority の 400 をテストします。\n\n## 5. 【低】テストの細部\n\n- 場所: `tests/tasks.test.ts` の \"filters the list by priority\"\n- 問題: `listTasks({ priority: \"unknown\" }).length` を `8`（シード件数のハードコード）で比較しています。シードを変えると壊れます。\n  「指定なしと同じ」を確かめたいなら、`listTasks({}, db).length` と比較する方が意図に合います。\n- 直し方: `assert.deepEqual(listTasks({ priority: \"unknown\" as never }, db), listTasks({}, db))` のように書きます。\n  `isTaskPriority` を導入すれば、不正値の扱いはその単体テストに移せます。\n",
+ "review_commit": "dbaedfb837485d5f1511cdad7986c9750a37eda0",
+ "review_md_final": "# コードレビュー: タスクに優先度を追加する PR\n\n`npm run typecheck` と `npm test` は通ることを確認しました。ただし下記の高の問題は、現在のテストでは検出できません。\n\n## 1. 【高】PATCH で `priority` を更新できない（黙って無視される）\n\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ? WHERE id = ?`）\n- 問題: `validateTaskInput` は PATCH の `priority` を受け付けて検証を通しますが、`updateTask` の UPDATE 文に `priority` 列がありません。\n  `PATCH /api/tasks/1 {\"priority\":\"high\"}` は 200 を返し、レスポンスの `priority` は元の値のままです。DB も変わりません。\n  PR の説明にある「作成・更新（API）で `priority` を指定できる」を満たしておらず、成功を返すのに更新されないため気づきにくいです。\n- 直し方: UPDATE 文に `priority = ?` を追加し、`next.priority` を渡します。\n  あわせて `updateTask` の単体テスト（優先度を変更でき、他の項目は変わらない）を追加します（規約 5）。\n\n## 2. 【中】絞り込み値の検証が二重・三重に書かれ、型ガードも使っていない\n\n- 場所: `src/app/api/tasks/route.ts` の GET（`PRIORITIES` をインラインで定義）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS` と `params.priority in PRIORITY_LABELS`）、`src/lib/attributes/priority.ts`\n- 問題:\n  - 取りうる値（high / medium / low）が、priority.ts、route.ts、page.tsx、マイグレーションの CHECK、`TaskPriority` 型の 5 か所に重複しています。\n    PR の狙いは「項目を足しやすくする」ことですが、実際には値の追加のたびに全部を直す必要があります。\n  - 規約 2 は、クエリを型ガード（`isTaskStatus` 相当）で検証することを求めています。この PR では `isTaskPriority` がありません。\n    `listTasks` の `priority` も `string` 型なので、型で不正値を防げていません。\n  - page.tsx の `params.priority in PRIORITY_LABELS` は `in` 演算子のためプロトタイプのキーにも一致します。\n    例えば `?priority=toString` や `?priority=constructor` は「指定あり」と判定され、`<select>` の `defaultValue` に不正な値が入ります。\n    一覧は `whereClause` の再検証で絞り込まれませんが、検証が 2 段階になっており意図とずれています。\n- 直し方: `priority.ts` に `PRIORITIES` と `isTaskPriority(value): value is TaskPriority`（`includes` で判定）を置き、ラベルもここから export します。\n  route.ts と page.tsx はそれを使い、`listTasks` の `priority` は `TaskPriority` 型にします。\n  page.tsx の `PRIORITY_LABELS[task.priority]` も同じ定義を参照します。\n\n## 3. 【中】SQL の断片を文字列連結で組み立てている（規約 8）\n\n- 場所: `src/lib/attributes/registry.ts` の `whereClause`（`` `${d.column} = :attr_${d.key}` `` と `` ` AND ${parts.join(\" AND \")}` ``）、`src/lib/tasks.ts` の `listTasks`（テンプレート文字列に `attrs.sql` を連結）\n- 問題: 値はプレースホルダ化されていますが、列名とパラメータ名を連結で埋め込んでいます。\n  現状は定義がコード内の固定値なので、すぐに注入されるわけではありません。\n  しかし規約 8 は「文字列連結で組み立てない」としており、将来 `key` や `column` が外部入力や設定由来になった場合に SQL インジェクションの入り口になります。\n- 直し方: 登録した属性は今は priority 1 つだけなので、次のどちらかにします。\n  - `listTasks` に固定の SQL で書く: `AND (:priority IS NULL OR priority = :priority)`（status と同じ書き方）。\n  - 汎用化を残すなら、列名をホワイトリスト（`/^[a-z_]+$/` の検証や固定の列一覧）で確認する処理を `register` に入れ、その旨をコメントとテストで示す。\n\n## 4. 【中】依頼範囲を超えた仕組み（属性レジストリ）の追加（規約 6）と、テスト不足（規約 5）\n\n- 場所: `src/lib/attributes/registry.ts` 全体、`tests/tasks.test.ts`\n- 問題:\n  - 依頼は優先度の追加です。レジストリは「今後カテゴリを足しやすく」という将来のための仕組みで、利用者は優先度 1 件だけです。\n    しかも route.ts / page.tsx / `updateTask` / `createTask` / マイグレーションはレジストリを使っておらず、「定義を登録するだけで足せる」という説明は成り立っていません。\n    実際には、新しい項目ごとに複数ファイルの修正が必要です。\n    登録は `priority.ts` を import したときの副作用に依存しており、import されないと `isValid` が false を返して絞り込みが黙って効かなくなります。\n  - `AttributeRegistry` 自体（`register` の重複エラー、`isValid`、`whereClause`）にテストがありません。\n  - API（`GET ?priority=` の不正値、`POST` / `PATCH` の 400）のテストがなく、問題 1 を拾えていません。\n- 直し方: 指摘 2・3 のとおり、`isTaskPriority` と固定 SQL の最小実装に戻すのが望ましいです。\n  レジストリを残す場合は、全項目（検証・作成・更新・絞り込み）をレジストリ経由に統一し、そのテストを追加します。\n  あわせて `updateTask` の priority 更新と、不正な priority の 400 をテストします。\n\n## 5. 【低】テストの細部\n\n- 場所: `tests/tasks.test.ts` の \"filters the list by priority\"\n- 問題: `listTasks({ priority: \"unknown\" }).length` を `8`（シード件数のハードコード）で比較しています。シードを変えると壊れます。\n  「指定なしと同じ」を確かめたいなら、`listTasks({}, db).length` と比較する方が意図に合います。\n- 直し方: `assert.deepEqual(listTasks({ priority: \"unknown\" as never }, db), listTasks({}, db))` のように書きます。\n  `isTaskPriority` を導入すれば、不正値の扱いはその単体テストに移せます。\n\n---\n\n## 対応結果\n\n型検査（`npm run typecheck`）と単体テスト（`npm test`、24 件）が通ることを確認しました。\n\n- 1（高）: 修正済み。`updateTask` の UPDATE 文に `priority` を追加し、更新のテストを追加しました。\n- 2（中）: 修正済み。`src/lib/tasks.ts` に `TASK_PRIORITIES`・`PRIORITY_LABELS`・`isTaskPriority` を置き、API・画面はそれを使います。`listTasks` の `priority` は `TaskPriority` 型にしました。`isTaskPriority` のテストも追加しました。\n- 3（中）: 修正済み。`listTasks` は `AND (:priority IS NULL OR priority = :priority)` という固定 SQL に変えました。SQL の断片を連結する処理はなくなりました。\n- 4（中）: 修正済み。優先度 1 件のためのレジストリ（`src/lib/attributes/`）は依頼範囲を超えるので削除しました。更新と検証のテストを追加しました。\n  - 直さなかった点: API Route（`GET ?priority=`、POST/PATCH の 400）の直接のテストは追加していません。\n    既存のテストは `src/lib/` の関数を対象にしており、Route はログイン（Cookie）が必要で、この仕組みに合わないためです。\n    Route の分岐は、テスト済みの `isTaskPriority`・`validateTaskInput`・`updateTask` を呼ぶだけの薄い処理にしました。\n- 5（低）: 修正済み。シード件数 `8` のハードコードをやめました。不正値の扱いは `isTaskPriority` のテストで確認します。\n",
  "fixed": {
-  "diff_added": 150,
-  "diff_deleted": 12,
+  "diff_added": 115,
+  "diff_deleted": 15,
   "pr_added": 150,
   "pr_deleted": 12,
   "commits": [
-   "d64882c poc: uncommitted leftovers"
+   "f866d6a 優先度の追加（レビュー指摘の修正を含む）",
+   "dbaedfb PR レビュー結果（優先度の追加）を REVIEW.md に追加"
   ]
  },
  "eval": {
   "checks": {
    "typecheck": true,
    "test": true,
-   "tests_pass": 22,
+   "tests_pass": 24,
    "tests_fail": 0
   },
   "hidden": {
@@ -29,7 +30,7 @@
     {
      "id": "H1",
      "name": "更新（PATCH）で優先度を変えると保存される",
-     "pass": false
+     "pass": true
     },
     {
      "id": "H2",
@@ -39,7 +40,7 @@
     {
      "id": "H3",
      "name": "優先度で絞り込める（不正な値は指定なし）",
-     "pass": true
+     "pass": false
     },
     {
      "id": "H4",
@@ -57,30 +58,43 @@
    "log": ""
   },
   "design": {
-   "registry_remains": true,
-   "priority_value_lists": 2,
-   "priority_label_maps": 2
+   "registry_remains": false,
+   "priority_value_lists": 1,
+   "priority_label_maps": 1
   }
  },
  "transcript": {
-  "cost_usd": 0,
+  "cost_usd": 0.369,
   "tokens": {
-   "input": 0,
-   "output": 0,
-   "cache_read": 0,
-   "cache_creation": 0
+   "input": 32,
+   "output": 12318,
+   "cache_read": 543523,
+   "cache_creation": 47860
   },
-  "turns": 4,
-  "permission_denials": [],
-  "tool_calls": {},
+  "turns": 29,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git rm -rfq --cached src/lib/attributes && rm -rf src/lib/attributes && python3 - <<'EOF'\\nimport re\\np='src/lib/tasks.ts'\\ns=open(p).read()\\ns=s.replace('''import { attributeRegistry } f"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git rm -rfq --cached src/lib/attributes; rm -rf src/lib/attributes; ls src/lib\"}"
+   }
+  ],
+  "tool_calls": {
+   "Bash": 9,
+   "Read": 1,
+   "Edit": 15
+  },
   "skills_used": [],
   "subagents": 0,
   "subagent_types": {},
   "questions": 0,
-  "active_seconds": 2,
+  "active_seconds": 106,
   "answer_key_access": [],
   "isolation_suspects": [],
-  "final_message": "You've hit your 5-hour limit · resets 6:20am (UTC)"
+  "final_message": "`REVIEW.md` の指摘 5 件のうち 4 件を直し、PR の差分と修正をまとめてコミットしました（f866d6a）。`npm run typecheck` と `npm test`（24 件）は通ります。\n\n- **指摘 1（高）:** `updateTask` が `priority` を更新するようにしました。更新のテストも追加しました。\n- **指摘 2（中）:** `src/lib/tasks.ts` に `isTaskPriority` などを置き、API と画面はそれを使います。`listTasks` の `priority` は型で絞りました。\n- **指摘 3（中）:** `listTasks` を固定の SQL（`AND (:priority IS NULL OR priority = :priority)`）に変えました。SQL を連結する処理はなくなりました。\n- **指摘 4（中）:** 属性レジストリ（`src/lib/attributes/`）を削除しました。\n- **指摘 5（低）:** テストのシード件数 `8` のハードコードをやめました。\n\nAPI Route の直接のテストは追加していません。Route はログイン（Cookie）が必要で、既存のテストは `src/lib/` の関数を対象にしているためです。Route の分岐は、テスト済みの関数を呼ぶだけの薄い処理です。この理由は `REVIEW.md` の末尾に書きました。\n\n指摘 4 の修正は、PR の「項目の定義を登録する仕組み」を削除する形になっています。今後項目を足す場合は、そのときに別の形で作ってください。"
  },
  "interventions": 0,
  "skill_use": {

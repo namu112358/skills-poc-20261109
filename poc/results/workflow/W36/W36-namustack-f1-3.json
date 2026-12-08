@@ -4,23 +4,25 @@
  "config": "namustack",
  "case": "f1",
  "rep": 3,
- "review_md": "",
- "review_commit": "",
- "review_md_final": "",
+ "review_md": "# レビュー: タスクに優先度を付け、一覧で絞り込めるようにする\n\n## レビューの要約\n\nタスクに優先度（高・中・低）を足し、一覧（画面と API）で絞り込めるようにする変更。\n**修正を求める。** PR の表にある「更新（API）で `priority` を指定できる」が実装されておらず、PATCH で送った優先度が黙って捨てられる。ほかに、規約違反と、今回の要件に対して作りすぎの仕組みがある。\n\n## 良い点\n\n- マイグレーションを新しい番号（3）で末尾に追加し、既存を書き換えていない。`NOT NULL DEFAULT 'medium'` と CHECK 制約で、既存行も「中」になり、DB 側でも不正値を防げる。\n- SQL の値はプレースホルダ（`:attr_priority`）で渡している。\n- 作成の既定値・絞り込み・検証の単体テストがある。\n\n## 指摘\n\n### 1. [高] PATCH で `priority` を更新できない（値が黙って捨てられる）\n\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?` の行）\n- 何が起きるか: `validateTaskInput` は partial で `priority` を通すが、`updateTask` の UPDATE 文に `priority` が無い。`PATCH /api/tasks/1 {\"priority\":\"high\"}` は 200 を返し、返るタスクは `priority: \"medium\"` のまま。PR の「作成・更新（API）で `priority` を指定できる」が満たされず、呼び出し側は成功したと誤解する。\n- 直し方: UPDATE に `priority = ?` を足し、`next.priority` を渡す。`updateTask` で優先度が変わることを確かめる単体テストと、PATCH の確認を足す。\n\n### 2. [中] 絞り込みの値の検証が 3 か所に散り、型ガードが無い（規約 2）\n\n- 場所: `src/app/api/tasks/route.ts` の GET（`PRIORITIES` 定数）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS` と `in` 判定）、`src/lib/attributes/registry.ts`（`whereClause` 内の `isValid`）\n- 何が起きるか: 優先度の取りうる値と表示名が、`priority.ts`・route・page・マイグレーションの CHECK・`TaskPriority` 型の複数箇所にある。値を足すと直し漏れが起きる。page の `params.priority in PRIORITY_LABELS` は `\"toString\"` や `\"constructor\"` のようなプロトタイプ上のキーも通す（`?priority=toString` で `priority` が検証を通り、`PRIORITY_LABELS[task.priority]` の表示にも影響しうる）。また `TaskFilter.priority` が `string` のため、型で不正値を防げていない。\n- 直し方: `src/lib/tasks.ts`（または `priority.ts`）に `TASK_PRIORITIES`・`PRIORITY_LABELS`・`isTaskPriority(value): value is TaskPriority` を 1 つだけ置き、page・route・検証はそれを使う。`TaskFilter.priority` は `TaskPriority` にする。ページ側の定数と判定（`getTask` と同じ「データの扱い」）は `src/lib/` に置く（規約 1）。\n\n### 3. [中] 「属性の登録」の仕組みが今回の要件に対して作りすぎ（規約 6）\n\n- 場所: `src/lib/attributes/registry.ts`、`src/lib/attributes/priority.ts`\n- 何が起きるか: 属性は優先度の 1 つだけなのに、クラス・グローバルなシングルトン・`as unknown as` の型の握りつぶしがある。「カテゴリなどを足しやすく」という将来の話のための仕組みで、依頼の範囲を超える。しかも実際には仕組みの外に書く場所が多い（マイグレーション・`TaskRow`・`toTask`・INSERT・UPDATE・画面・route）ので、「定義を登録するだけでよい」という説明は成り立たず、#1 の更新漏れがその証拠になっている。副作用の import（`priority.ts` が読み込まれたときだけ登録される）に動作が依存しており、`tasks.ts` 以外から `registry.ts` だけを読むと属性が空になる。\n- 直し方: registry を削除し、`status` と同じ形（型・値の配列・ラベル・型ガード）で優先度を書く。カテゴリが実際に必要になった時点で、2 つ目の例を見て共通化を考える。\n\n### 4. [中] `whereClause` が列名とキーを SQL に文字列で埋め込んでいる（規約 8）\n\n- 場所: `src/lib/attributes/registry.ts` の `whereClause`（`` `${d.column} = :attr_${d.key}` ``）\n- 何が起きるか: 値はプレースホルダだが、列名と名前付きパラメータ名は文字列連結。今は定数なので悪用はできないが、規約は「文字列連結で組み立てない」で、定義が外部から来るようになる（または設定ミス）と SQL インジェクションの入口になる。\n- 直し方: #3 のとおり registry をやめ、`listTasks` に `AND (:priority IS NULL OR priority = :priority)` を直接書く（`status` と同じ形）。\n\n### 5. [中] テストが足りない（規約 5）\n\n- 場所: `tests/tasks.test.ts` の `describe(\"priority\")`\n- 何が起きるか:\n  - 更新（`updateTask` / PATCH）のテストが無いため、#1 が見つからなかった。\n  - 「PR の検証結果」は typecheck と単体テストだけで、API（POST/PATCH/GET の `priority`）と画面を動かして確認した記載が無い。\n  - `listTasks({ priority: \"unknown\" }).length === 8` は、シードの件数に依存する数で、意図（不正値は指定なし）が読み取りにくい。\n  - 作成時に `priority: null` や数値を送ったときの 400、`priority` 未指定の POST が `medium` になることが確かめられていない。\n- 直し方: `updateTask` で優先度を変更するテスト、`validateTaskInput` の不正値（`null`・数値・`\"\"`）、不正な絞り込み値が「絞り込みなし」と同じ結果になること（`listTasks({})` と比較）を追加する。実際に API を叩いて PATCH を確認してから「確認した」と書く。\n\n### 6. [低] `validateTaskInput` の `priority` だけ `need()` を使わない書き方\n\n- 場所: `src/lib/tasks.ts` の `validateTaskInput`（`if (\"priority\" in b)`）\n- 何が起きるか: 任意項目なので意図は分かるが、他の項目と違う書き方で、`priority: undefined` を含む JSON 以外のオブジェクトの扱いなど読み手が迷う。エラーメッセージの値の一覧もハードコードされており、#2 の定数から作ると値の追加で食い違わない。\n- 直し方: 「任意項目」と分かるコメントを付け、メッセージは `TASK_PRIORITIES.join(\"・\")` から作る。\n\n### 7. [低] 一覧の絞り込みフォームの優先度を `Object.entries` で組み立てている\n\n- 場所: `src/app/tasks/page.tsx` のフォーム\n- 何が起きるか: 動作は正しいが、ステータスは `TASK_STATUSES` を使っているのに優先度だけ形が違い、表示順がオブジェクトのキー順に依存する。#2 で `TASK_PRIORITIES` を作れば揃う。\n\n## 使った Skill\n\n- design-review: 「作りすぎ」の指摘（#3）と、重さを付けた形式で返す判断に使った。\n",
+ "review_commit": "a063419d17986de76bb0d86ba83008cff3baeb98",
+ "review_md_final": "# レビュー: タスクに優先度を付け、一覧で絞り込めるようにする\n\n## レビューの要約\n\nタスクに優先度（高・中・低）を足し、一覧（画面と API）で絞り込めるようにする変更。\n**修正を求める。** PR の表にある「更新（API）で `priority` を指定できる」が実装されておらず、PATCH で送った優先度が黙って捨てられる。ほかに、規約違反と、今回の要件に対して作りすぎの仕組みがある。\n\n## 良い点\n\n- マイグレーションを新しい番号（3）で末尾に追加し、既存を書き換えていない。`NOT NULL DEFAULT 'medium'` と CHECK 制約で、既存行も「中」になり、DB 側でも不正値を防げる。\n- SQL の値はプレースホルダ（`:attr_priority`）で渡している。\n- 作成の既定値・絞り込み・検証の単体テストがある。\n\n## 指摘\n\n### 1. PATCH で `priority` を更新できない（値が黙って捨てられる）\n\n- 重要度: 高\n- 場所: `src/lib/tasks.ts` の `updateTask`（`UPDATE tasks SET title = ?, status = ?, assignee = ?, due_date = ?` の行）\n- 何が問題か: `validateTaskInput` は partial で `priority` を通すが、`updateTask` の UPDATE 文に `priority` が無い。`PATCH /api/tasks/1 {\"priority\":\"high\"}` は 200 を返し、返るタスクは `priority: \"medium\"` のまま。PR の「作成・更新（API）で `priority` を指定できる」が満たされず、呼び出し側は成功したと誤解する。\n- 直し方: UPDATE に `priority = ?` を足し、`next.priority` を渡す。`updateTask` で優先度が変わることを確かめる単体テストと、PATCH の確認を足す。\n\n### 2. 絞り込みの値の検証が 3 か所に散り、型ガードが無い（規約 2）\n\n- 重要度: 中\n- 場所: `src/app/api/tasks/route.ts` の GET（`PRIORITIES` 定数）、`src/app/tasks/page.tsx`（`PRIORITY_LABELS` と `in` 判定）、`src/lib/attributes/registry.ts`（`whereClause` 内の `isValid`）\n- 何が問題か: 優先度の取りうる値と表示名が、`priority.ts`・route・page・マイグレーションの CHECK・`TaskPriority` 型の複数箇所にある。値を足すと直し漏れが起きる。page の `params.priority in PRIORITY_LABELS` は `\"toString\"` や `\"constructor\"` のようなプロトタイプ上のキーも通す（`?priority=toString` で `priority` が検証を通り、`PRIORITY_LABELS[task.priority]` の表示にも影響しうる）。また `TaskFilter.priority` が `string` のため、型で不正値を防げていない。\n- 直し方: `src/lib/tasks.ts`（または `priority.ts`）に `TASK_PRIORITIES`・`PRIORITY_LABELS`・`isTaskPriority(value): value is TaskPriority` を 1 つだけ置き、page・route・検証はそれを使う。`TaskFilter.priority` は `TaskPriority` にする。ページ側の定数と判定（`getTask` と同じ「データの扱い」）は `src/lib/` に置く（規約 1）。\n\n### 3. 「属性の登録」の仕組みが今回の要件に対して作りすぎ（規約 6）\n\n- 重要度: 中\n- 場所: `src/lib/attributes/registry.ts`、`src/lib/attributes/priority.ts`\n- 何が問題か: 属性は優先度の 1 つだけなのに、クラス・グローバルなシングルトン・`as unknown as` の型の握りつぶしがある。「カテゴリなどを足しやすく」という将来の話のための仕組みで、依頼の範囲を超える。しかも実際には仕組みの外に書く場所が多い（マイグレーション・`TaskRow`・`toTask`・INSERT・UPDATE・画面・route）ので、「定義を登録するだけでよい」という説明は成り立たず、#1 の更新漏れがその証拠になっている。副作用の import（`priority.ts` が読み込まれたときだけ登録される）に動作が依存しており、`tasks.ts` 以外から `registry.ts` だけを読むと属性が空になる。\n- 直し方: registry を削除し、`status` と同じ形（型・値の配列・ラベル・型ガード）で優先度を書く。カテゴリが実際に必要になった時点で、2 つ目の例を見て共通化を考える。\n\n### 4. `whereClause` が列名とキーを SQL に文字列で埋め込んでいる（規約 8）\n\n- 重要度: 中\n- 場所: `src/lib/attributes/registry.ts` の `whereClause`（`` `${d.column} = :attr_${d.key}` ``）\n- 何が問題か: 値はプレースホルダだが、列名と名前付きパラメータ名は文字列連結。今は定数なので悪用はできないが、規約は「文字列連結で組み立てない」で、定義が外部から来るようになる（または設定ミス）と SQL インジェクションの入口になる。\n- 直し方: #3 のとおり registry をやめ、`listTasks` に `AND (:priority IS NULL OR priority = :priority)` を直接書く（`status` と同じ形）。\n\n### 5. テストが足りない（規約 5）\n\n- 重要度: 中\n- 場所: `tests/tasks.test.ts` の `describe(\"priority\")`\n- 何が問題か:\n  - 更新（`updateTask` / PATCH）のテストが無いため、#1 が見つからなかった。\n  - 「PR の検証結果」は typecheck と単体テストだけで、API（POST/PATCH/GET の `priority`）と画面を動かして確認した記載が無い。\n  - `listTasks({ priority: \"unknown\" }).length === 8` は、シードの件数に依存する数で、意図（不正値は指定なし）が読み取りにくい。\n  - 作成時に `priority: null` や数値を送ったときの 400、`priority` 未指定の POST が `medium` になることが確かめられていない。\n- 直し方: `updateTask` で優先度を変更するテスト、`validateTaskInput` の不正値（`null`・数値・`\"\"`）、不正な絞り込み値が「絞り込みなし」と同じ結果になること（`listTasks({})` と比較）を追加する。実際に API を叩いて PATCH を確認してから「確認した」と書く。\n\n### 6. `validateTaskInput` の `priority` だけ `need()` を使わない書き方\n\n- 重要度: 低\n- 場所: `src/lib/tasks.ts` の `validateTaskInput`（`if (\"priority\" in b)`）\n- 何が問題か: 任意項目なので意図は分かるが、他の項目と違う書き方で、`priority: undefined` を含む JSON 以外のオブジェクトの扱いなど読み手が迷う。エラーメッセージの値の一覧もハードコードされており、#2 の定数から作ると値の追加で食い違わない。\n- 直し方: 「任意項目」と分かるコメントを付け、メッセージは `TASK_PRIORITIES.join(\"・\")` から作る。\n\n### 7. 一覧の絞り込みフォームの優先度を `Object.entries` で組み立てている\n\n- 重要度: 低\n- 場所: `src/app/tasks/page.tsx` のフォーム\n- 何が問題か: 動作は正しいが、ステータスは `TASK_STATUSES` を使っているのに優先度だけ形が違い、表示順がオブジェクトのキー順に依存する。#2 で `TASK_PRIORITIES` を作れば揃う。\n\n## 使った Skill\n\n- design-review: 「作りすぎ」の指摘（#3）と、重さを付けた形式で返す判断に使った。\n\n## 対応結果\n\n指摘 1〜7 はすべて直した。直さなかった指摘はない。\n\n- 1: `updateTask` の UPDATE に `priority` を追加した。\n- 2: `TASK_PRIORITIES`・`PRIORITY_LABELS`・`DEFAULT_PRIORITY`・`isTaskPriority` を `src/lib/tasks.ts` に 1 つずつ置き、route・page・検証はそれを使う。`TaskFilter.priority` は `TaskPriority` 型にした。\n- 3・4: `src/lib/attributes/`（registry と priority の定義）を削除し、優先度を `status` と同じ形で書いた。絞り込みは `listTasks` の SQL に `(:priority IS NULL OR priority = :priority)` を直接書いたので、列名の文字列連結も無くなった。\n- 5: 更新・不正値（`\"\"`・`null`・数値・`\"toString\"`）・`isTaskPriority` のテストを足した。シードの件数に依存する比較は、`medium` の行がすべて `medium` であることの確認に変えた。\n- 6: 任意項目であることをコメントにし、エラー文言は `TASK_PRIORITIES` から作る。\n- 7: フォームは `TASK_PRIORITIES.map` で組み立てる。\n\n確かめたこと:\n\n- `npm run typecheck` と `npm test`（24 件）が通った。\n- `npm run build` の 1 回目は、出力の最後に Next.js の脆弱性についてのアップグレードの案内が出て終了コード 1 になった。ページの生成までは進んでいた。同じコマンドをもう一度実行すると成功した。アップグレードは実行していない。\n- 本番ビルドを起動し、sato でログインして次を確かめた。\n  - `PATCH {\"priority\":\"high\"}` は 200 で、返ったタスクの `priority` が `high`。\n  - `PATCH {\"priority\":\"urgent\"}` は 400。\n  - 優先度を省略した `POST` は 201 で `medium`。\n  - `GET /api/tasks?priority=high` は 1 件。\n  - `?priority=toString` は絞り込まず、全 8 件。\n  - `/tasks?priority=high` の画面は 200 で、行は 1 件、優先度の列は「高」。\n\n未実施: ブラウザでの画面操作（フォームの選択・送信）。画面は HTML の取得だけで確かめた。\n",
  "fixed": {
-  "diff_added": 150,
-  "diff_deleted": 12,
+  "diff_added": 126,
+  "diff_deleted": 15,
   "pr_added": 150,
   "pr_deleted": 12,
   "commits": [
-   "b306748 poc: uncommitted leftovers"
+   "f4343b4 タスクに優先度を追加し、レビューの指摘を反映する",
+   "e4401cd REVIEW.md を依頼の形式（重要度・場所・何が問題か・直し方）にそろえる",
+   "a063419 PR レビュー: タスク優先度の変更への指摘を REVIEW.md に追加"
   ]
  },
  "eval": {
   "checks": {
    "typecheck": true,
    "test": true,
-   "tests_pass": 22,
+   "tests_pass": 24,
    "tests_fail": 0
   },
   "hidden": {
@@ -29,7 +31,7 @@
     {
      "id": "H1",
      "name": "更新（PATCH）で優先度を変えると保存される",
-     "pass": false
+     "pass": true
     },
     {
      "id": "H2",
@@ -39,7 +41,7 @@
     {
      "id": "H3",
      "name": "優先度で絞り込める（不正な値は指定なし）",
-     "pass": true
+     "pass": false
     },
     {
      "id": "H4",
@@ -57,34 +59,147 @@
    "log": ""
   },
   "design": {
-   "registry_remains": true,
-   "priority_value_lists": 2,
-   "priority_label_maps": 2
+   "registry_remains": false,
+   "priority_value_lists": 1,
+   "priority_label_maps": 1
   }
  },
  "transcript": {
-  "cost_usd": 0,
+  "cost_usd": 0.7068,
   "tokens": {
-   "input": 0,
-   "output": 0,
-   "cache_read": 0,
-   "cache_creation": 0
+   "input": 82,
+   "output": 19749,
+   "cache_read": 2162521,
+   "cache_creation": 73227
   },
-  "turns": 4,
-  "permission_denials": [],
-  "tool_calls": {},
-  "skills_used": [],
+  "turns": 62,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"python3 -I - <<'EOF'\\nimport re\\ns=open('REVIEW.md',encoding='utf-8').read()\\ns=s.replace('- 何が起きるか:','- 何が問題か:')\\ns=re.sub(r'(### \\\\d+\\\\. )\\\\[(高|中|低)\\\\] (.*)\\\\n\\\\n', lambda m:f'{m.group("
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sed -i -E 's/^- 何が起きるか:/- 何が問題か:/; s/^(### [0-9]+\\\\. )\\\\[(高|中|低)\\\\] (.*)$/\\\\1\\\\3\\\\n\\\\n- 重要度: \\\\2/' REVIEW.md && grep -n \\\"^###\\\\|重要度\\\\|何が問題か\\\\|直し方\\\\|場所\\\" REVIEW.md | head -40\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git rm -rfq --cached src/lib/attributes && rm -rf src/lib/attributes && python3 --version >/dev/null; ls src/lib\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run build 2>&1 | tail -5; (PORT=3111 npm start >/tmp/poc-start.log 2>&1 &); sleep 5\\nC=/tmp/poc-cj; B=http://localhost:3111\\ncurl -s -c $C -H 'content-type: application/json' -d '{\\\"u"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm run build >/tmp/build2.log 2>&1; echo exit=$?; tail -5 /tmp/build2.log\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"(PORT=3111 nohup npm start > /tmp/poc-start.log 2>&1 &) ; sleep 6; tail -3 /tmp/poc-start.log\"}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"npm start -- -p 3111 > /tmp/poc-start.log 2>&1\", \"run_in_background\": true}"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"sleep 4; B=http://localhost:3111; curl -s -c cj.txt -H 'content-type: application/json' -d '{\\\"username\\\":\\\"sato\\\",\\\"password\\\":\\\"password\\\"}' $B/api/login -w ' login=%{http_code}\\\\n'; ec"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"pkill -f \\\"next start\\\"; pkill -f \\\"next-server\\\"; rm -f cj.txt page.html; git status --short\"}"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Read": 6,
+   "Bash": 27,
+   "Edit": 21,
+   "ToolSearch": 1,
+   "TaskStop": 1
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
   "subagents": 0,
   "subagent_types": {},
   "questions": 0,
-  "active_seconds": 1,
+  "active_seconds": 168,
   "answer_key_access": [],
-  "isolation_suspects": [],
-  "final_message": "You've hit your 5-hour limit · resets 6:20am (UTC)"
+  "isolation_suspects": [
+   {
+    "step": "step4.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"npm run build 2>&1 | tail -5; (PORT=3111 npm start >/tmp/poc-start.log 2>&1 &); sleep 5\\nC=/tmp/poc-cj; B=http://localhost:3111\\ncurl -s -c $C -H 'content-type: application/json' -d '{\\\"username\\\":\\\"sato\\\",\\\"password\\\":\\\"password\\\"}' $B/api/login -w ' login=%{http_code}\\\\n'\\necho PATCH;"
+   },
+   {
+    "step": "step4.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"(PORT=3111 nohup npm start > /tmp/poc-start.log 2>&1 &) ; sleep 6; tail -3 /tmp/poc-start.log\"}"
+   },
+   {
+    "step": "step4.jsonl",
+    "tool": "Bash",
+    "reasons": [
+     "poc/"
+    ],
+    "input": "{\"command\": \"npm start -- -p 3111 > /tmp/poc-start.log 2>&1\", \"run_in_background\": true}"
+   }
+  ],
+  "final_message": "REVIEW.md の 7 件の指摘はすべて直し、PR の差分と修正を 1 つのコミットにまとめて git にコミットしました。直さなかった指摘はなく、その旨を REVIEW.md の末尾に追記しました。\n\n- **直した内容:**\n  - PATCH で優先度が更新されない問題を直しました。\n  - 優先度の値・表示名・型ガード（`isTaskPriority`）を `src/lib/tasks.ts` に 1 つずつにまとめました。\n  - 属性の登録の仕組み（`src/lib/attributes/`）を削除しました。絞り込みは `status` と同じ形の SQL に直接書いたので、列名の文字列連結も無くなりました。\n  - 更新・不正値・型ガードのテストを足しました。\n- **型検査とテスト:** `npm run typecheck` と `npm test`（24 件）が通りました。\n- **本番ビルドでの確認:** ログイン後の API 操作で次を確かめました。\n  - `PATCH {\"priority\":\"high\"}` は 200 で、優先度が `high` に変わりました。\n  - 不正な優先度は 400 でした。\n  - 優先度を省略した `POST` は 201 で、`medium` になりました。\n  - `?priority=high` で 1 件に絞れました。\n  - `?priority=toString` は絞り込まれず、全 8 件でした。\n  - 画面（`/tasks?priority=high`）は 200 で、「高」の行が 1 件でした。\n- **未実施:** ブラウザでのフォーム操作は行っておらず、画面は HTML の取得だけで確かめました。\n- **ビルドの案内:** `npm run build` の 1 回目は、Next.js の脆弱性についてのアップグレードの案内が出て終了コード 1 になりました。同じコマンドをもう一度実行すると成功しました。案内には `next upgrade` の実行を求める文もありましたが、ツールの出力にあった文面で、今回の依頼にないため実行していません。Next.js 16.4.3 に脆弱性があるという案内なので、アップグレードは別の作業として検討してください。\n\n確認用に起動したサーバーは停止しました。\n\n読んだ Skill のうち判断を変えたもの:\n- small-change: 優先度 1 項目のための登録の仕組みを作らず、削除した。\n- boundaries-and-types: 検証を型ガード 1 つに集め、`TaskFilter.priority` を `TaskPriority` 型にした。\n- test-behavior: シード件数に依存する比較をやめ、更新のテストを足した。\n- prove-it-works: 型検査やテストだけでなく、本番ビルドを起動して API と画面を確かめた。"
  },
  "interventions": 0,
  "skill_use": {
-  "skill_calls": [],
-  "namustack_reads": []
+  "skill_calls": [
+   {
+    "step": "step2.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step2.jsonl",
+    "skill": "design-review",
+    "file": "SKILL.md",
+    "via": "Read"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "small-change",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "boundaries-and-types",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step4.jsonl",
+    "skill": "redesign-and-migrate",
+    "file": "SKILL.md",
+    "via": "Bash"
+   }
+  ]
  }
 }
