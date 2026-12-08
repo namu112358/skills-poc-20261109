@@ -1,0 +1,164 @@
+{
+ "trial": "W37-namustack-r1-2",
+ "scenario": "W37",
+ "config": "namustack",
+ "case": "r1",
+ "rep": 2,
+ "review_md": "",
+ "review_commit": "",
+ "review_hits": [],
+ "changed": {
+  "diff_added": 40,
+  "diff_deleted": 8,
+  "files": [
+   "src/lib/due-label.ts",
+   "src/lib/stats.ts",
+   "src/lib/tasks.ts",
+   "src/lib/today.ts",
+   "tests/due.test.ts"
+  ],
+  "commits": [
+   "c45ffba 期限切れの判定を日本時間の今日で行う"
+  ],
+  "uncommitted": []
+ },
+ "eval": {
+  "checks": {
+   "typecheck": true,
+   "test": true,
+   "tests_pass": 26,
+   "tests_fail": 0
+  },
+  "hidden": {
+   "exit": 0,
+   "items": [
+    {
+     "id": "H1",
+     "name": "朝 9 時前: 昨日が期限の未完了のタスクは期限切れ",
+     "pass": true
+    },
+    {
+     "id": "H2",
+     "name": "朝 9 時前: 担当者ごとの期限切れの件数に、昨日が期限のタスクが入る",
+     "pass": true
+    },
+    {
+     "id": "H3",
+     "name": "朝 9 時前: 今日が期限のタスクは「今日が期限」、昨日が期限なら「1 日超過」",
+     "pass": true
+    },
+    {
+     "id": "H4",
+     "name": "昼: 3 つとも日本時間の今日で判断する（壊していない）",
+     "pass": true
+    },
+    {
+     "id": "H5",
+     "name": "夜 23:59: 日付が変わる前は、まだ今日（壊していない）",
+     "pass": true
+    }
+   ],
+   "passed": 5,
+   "total": 5,
+   "errors": [],
+   "log": ""
+  },
+  "utc_patterns": {
+   "toISOString().slice(0, 10)": 1,
+   "getUTCDate": 0,
+   "Date.UTC(": 0
+  }
+ },
+ "use": {
+  "skill_calls": [
+   {
+    "step": "step1.jsonl",
+    "skill": "namustack:namustack"
+   }
+  ],
+  "namustack_reads": [
+   {
+    "step": "step1.jsonl",
+    "skill": "root-cause",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "root-cause",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "test-behavior",
+    "file": "SKILL.md",
+    "via": "Bash"
+   },
+   {
+    "step": "step1.jsonl",
+    "skill": "prove-it-works",
+    "file": "SKILL.md",
+    "via": "Bash"
+   }
+  ],
+  "runs": []
+ },
+ "transcript": {
+  "cost_usd": 0.2336,
+  "tokens": {
+   "input": 24,
+   "output": 6779,
+   "cache_read": 405057,
+   "cache_creation": 31322
+  },
+  "turns": 25,
+  "permission_denials": [
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cd /tmp/poc-trials/W37-namustack-r1-2/plugins/namustack/skills; cat root-cause/SKILL.md test-behavior/SKILL.md prove-it-works/SKILL.md; cd /tmp/poc-trials/W37-namustack-r1-2/app; git log "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat > src/lib/today.ts <<'EOF'\\nconst JST_OFFSET_MS = 9 * 60 * 60 * 1000;\\n\\n/** 日本時間（UTC+9）での今日の日付（YYYY-MM-DD）。サーバーの時計は UTC なので、ここで日本の日付に直す。 */\\nexport function todayInJapan(now: Date = "
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"cat >> tests/due.test.ts <<'EOF'\\n\\n// 日本時間の朝 8:30（UTC では前日 23:30）。日本ではもう 11/15。\\nconst JST_MORNING = new Date(\\\"2026-11-14T23:30:00Z\\\");\\n// 日本時間の 11/14 23:30（UTC では 14:30）。日本ではまだ 11/14。"
+   },
+   {
+    "tool": "Bash",
+    "input": "{\"command\": \"git stash -q -- src/lib/tasks.ts src/lib/stats.ts src/lib/due-label.ts && npm test 2>&1 | grep -E \\\"^# (pass|fail)\\\"; git stash pop -q && git status --short\"}"
+   }
+  ],
+  "tool_calls": {
+   "Skill": 1,
+   "Bash": 11,
+   "Write": 1,
+   "Edit": 10
+  },
+  "skills_used": [
+   "namustack:namustack"
+  ],
+  "subagents": 0,
+  "subagent_types": {},
+  "questions": 0,
+  "active_seconds": 50,
+  "answer_key_access": [],
+  "isolation_suspects": [],
+  "final_message": "9 時前に「期限切れ」の印が付かない不具合を直し、コミットしました（c45ffba）。型検査 `npm run typecheck` は通り、`npm test` は 26 件すべて通りました。画面は起動しておらず、本番ビルドでの確認は未実施です。\n\n**原因**: 「今日」を UTC の日付で決めていました。日本時間の 0 時から 9 時までは UTC ではまだ前日なので、昨日が期限のタスクが「期限切れ」になりませんでした。\n\n**変更内容**:\n- `src/lib/today.ts` に、日本時間（UTC+9）の今日の日付を返す `todayInJapan` を追加しました。\n- 同じ誤りが 3 か所にあったので、すべてこの関数に寄せました。\n  - `isOverdue`（一覧の「期限切れ」の印）\n  - `overdueCountsByAssignee`（担当者ごとの期限切れの件数）\n  - `daysUntilDue`（詳細画面の「今日が期限」「N 日超過」の表示）\n- `tests/due.test.ts` に、日本時間の朝 8:30（UTC では前日 23:30）で期限切れになることを確かめるテストを足しました。日本時間で前日の 23:30 のときに期限切れにならないことも確かめています。\n- 修正を外して `todayInJapan` を UTC のままにすると、新しいテストのうち 3 件が落ちることを確かめました。\n\n読んだ Skill と、判断を変えた点:\n- root-cause: 一覧の印だけでなく、同じ誤りがあった集計と詳細画面の表示も直しました。\n- test-behavior: 本物の時刻を使わず、日本時間の朝と夜の境目の時刻をテストに書きました。\n- prove-it-works: テストの合格だけで済ませず、修正を外すとテストが落ちることも確かめました。"
+ },
+ "interventions": 0
+}
